@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 코딩 에이전트 병렬 운용 · 기술 노트</title>
+<meta name="description" content="Claude Code·Codex 세션 여러 개를 역할별로 나눠 맥 한 대에서 운용한 방법과 장단점을 정리했습니다. 커밋을 한 세션에 모은 역할 분리, 지시 파일 · 보고 파일 루프, git worktree 배치, herdr로 다룬 세션 제어, 규칙을 어기는 작업을 막는 훅, 통과와 0건을 믿기 위한 검증을 다룹니다.">
+<meta property="og:title" content="AI 코딩 에이전트 병렬 운용">
+<meta property="og:description" content="Claude Code·Codex 세션 여러 개를 역할별로 나눠 맥 한 대에서 운용한 방법과 장단점을 정리했습니다. 커밋을 한 세션에 모은 역할 분리, 지시 파일 · 보고 파일 루프, git worktree 배치, herdr로 다룬 세션 제어, 규칙을 어기는 작업을 막는 훅, 통과와 0건을 믿기 위한 검증을 다룹니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li class="is-open"><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a><ul>
+      <li><a href="AI-코딩-에이전트-병렬-운용.html" aria-current="page">AI 코딩 에이전트 병렬 운용</a></li>
+      <li><a href="AI와-일하는-방식.html">AI 코딩 에이전트를 사용한 개발 방식</a></li>
+      <li><a href="권한을-지키는-사내-검색-RAG.html">사용자 권한을 확인하는 사내 검색(RAG)</a></li>
+      <li><a href="LLM-운영-파이프라인과-평가.html">LLM 차량 사진 검수 파이프라인</a></li>
+      <li><a href="MCP-서버-직접-구현.html">Spring Boot 안에 MCP 서버 직접 구현</a></li>
+      <li><a href="AI-쓰기-작업-사람-승인-설계.html">AI가 데이터를 만들거나 고치는 작업의 사람 승인 설계</a></li>
+      <li><a href="n8n-예외-AI-분석-워크플로.html">n8n 예외 분석 워크플로</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=ai">AI 엔지니어링</a><a class="kind-badge" href="index.html?kind=productivity">개발 생산성</a><span class="period"><span class="k">작업 기간</span> 2026.07&nbsp;– 2026.12</span><span class="ctx">사내 AI 협업 플랫폼&nbsp;· 중고차 거래 플랫폼</span></p>
+  <h1>AI 코딩 에이전트 병렬 운용</h1>
+  <p class="post-sub">역할 분리와 지시 파일 루프로 세션 여러 개를 운용한 방법과 장단점</p>
+  <ul class="tags"><li>Claude Code</li><li>Codex</li><li>git worktree</li><li>herdr</li><li>Hooks</li><li>Fitness Function</li><li>Positive Control</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 세션 하나로 처리하기 어려워진 작업량</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#운용해-보니">운용해 보니&nbsp;— 장점과 단점</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">맥 한&nbsp;대에서 Claude Code&nbsp;· Codex 세션을 역할별로 여러 개 실행해 개발한 방식을 정리했습니다. 커밋하는 세션은 하나로 두고, 세션끼리는 지시 파일과 보고 파일로 일을 주고받고, 어기면 안 되는 규칙은 훅으로 막았습니다. 이 방식으로 사내 AI 협업 플랫폼과 중고차 거래 플랫폼 백엔드의 기능 작업을 했고, 운용하며 겪은 장점과 단점을 함께 적었습니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li class="is-open"><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a><ul>
+      <li><a href="AI-코딩-에이전트-병렬-운용.html" aria-current="page">AI 코딩 에이전트 병렬 운용</a></li>
+      <li><a href="AI와-일하는-방식.html">AI 코딩 에이전트를 사용한 개발 방식</a></li>
+      <li><a href="권한을-지키는-사내-검색-RAG.html">사용자 권한을 확인하는 사내 검색(RAG)</a></li>
+      <li><a href="LLM-운영-파이프라인과-평가.html">LLM 차량 사진 검수 파이프라인</a></li>
+      <li><a href="MCP-서버-직접-구현.html">Spring Boot 안에 MCP 서버 직접 구현</a></li>
+      <li><a href="AI-쓰기-작업-사람-승인-설계.html">AI가 데이터를 만들거나 고치는 작업의 사람 승인 설계</a></li>
+      <li><a href="n8n-예외-AI-분석-워크플로.html">n8n 예외 분석 워크플로</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 세션 하나로 처리하기 어려워진 작업량<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>AI 세션 여러 개에 작업을 나눠 맡긴 첫 작업은 기존 모놀리스 이관이었습니다. 계획을 맡은 세션(PO)&#8288;이 계획과 커밋을 담당하고, 나머지 세션이 기능 단위로 구현했습니다. PO 역할을 두 세션으로 분리했을 때는 여러 세션의 파일이 한 커밋에 섞이고, PO가 모르는 결정이 코드에 들어갔습니다. 그 뒤로 "커밋하는 세션은 하나"를 원칙으로 삼았습니다.</p>
+  <p>이관 작업 다음에는 직원들의 로컬 AI에 사내 규칙&nbsp;· 프로젝트&nbsp;· 일정 데이터를 전달하는 사내 플랫폼을 개발했습니다. 전달 방식은 MCP입니다. Kotlin/Spring 백엔드, React 웹, Figma 플러그인까지 혼자 개발해야 해서, 서버&nbsp;· 화면&nbsp;· 시안&nbsp;· 검증을 맡는 세션을 나눠 병렬로 실행했습니다.</p>
+  <p>플랫폼 작업 후반부터는 중고차 거래 플랫폼 백엔드 레포지토리의 기능 작업에도 같은 방식을 적용했습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>1. git worktree&nbsp;— 레포지토리 하나, 작업 디렉터리 여러 개</h3>
+  <p>git worktree는 레포지토리 하나에 작업 디렉터리를 여러 개 연결하는 기능입니다. <code>git worktree add &lt;경로&gt; &lt;브랜치&gt;</code>를 실행하면 새 폴더에 그 브랜치가 체크아웃되고, 폴더마다 자기 브랜치(또는 특정 커밋)&#8288;가 따로 있습니다. Git 객체(<code>.git</code>)&#8288;는 하나를 함께 사용하므로, 한 폴더에서 만든 커밋을 push나 fetch 없이 다른 폴더에서 곧바로 체크아웃할 수 있습니다. 클론을 여러 개 만드는 것보다 디스크를 덜 사용하고, 클론끼리 동기화할 필요도 없습니다.</p>
+  <p>무엇이 분리되고 무엇이 공유되는지는 아래 표와 같습니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>worktree마다 따로</th><th>모든 worktree가 함께 사용</th></tr></thead>
+    <tbody>
+      <tr><td>작업 파일, 인덱스, HEAD</td><td>Git 객체, 브랜치&#8288;·<wbr>태그 참조, 레포지토리 설정</td></tr>
+      <tr><td>빌드 결과 폴더처럼 작업 디렉터리 안에 생기는 파일</td><td><code class="nws">git stash</code> 목록, <code>.git/info/exclude</code>(로컬 전용 무시 목록), git 훅</td></tr>
+    </tbody>
+  </table></div>
+  <p>작업 파일과 인덱스가 분리되므로, 한 세션이 수정하는 중인 파일을 다른 세션이 덮어쓰거나 자기 커밋에 함께 담을 수 없습니다. 반대로 stash&nbsp;· 무시 목록처럼 공유되는 것은 한 세션의 명령이 다른 worktree에도 영향을 줍니다. 또 git은 같은 브랜치를 두 worktree에서 동시에 체크아웃하지 못하게 막습니다(git-&#8288;worktree 문서). 그래서 검증만 하는 세션의 worktree는 브랜치 대신 커밋을 직접 가리키는 detached HEAD로 생성했습니다.</p>
+  <p>git 밖의 자원은 worktree로 분리되지 않습니다. Gradle 빌드 캐시는 사용자 홈 아래 한&nbsp;곳에 있어 같은 머신의 모든 worktree가 공유합니다. CPU&nbsp;· 메모리&nbsp;· 로컬 DB&nbsp;· 포트도 머신 하나를 공유합니다.</p>
+
+  <h3>2. 규칙 문서와 훅의 차이</h3>
+  <p>CLAUDE.md 같은 규칙 문서는 모델이 읽고 따르기를 기대하는 장치라서, 컨텍스트가 길어지거나 지시가 충돌하면 어겨질 수 있습니다. Claude Code의 <strong>훅(hook)</strong>은 도구 호출 직전이나 직후에 Claude Code가 직접 실행하는 스크립트입니다. 그래서 모델의 판단과 상관없이 호출을 막을 수 있습니다. 저는 어기면 안 되는 규칙은 훅으로 강제하고, 문서에는 이유만 남겼습니다.</p>
+
+  <h3>3. 테스트 통과로 알 수 있는 범위</h3>
+  <p>테스트가 전부 통과했다면 검사한 것 중에는 틀린 것이 없다는 뜻입니다. 검사하지 않은 것, 실행되지 않은 검사, 검사기가 확인할 수 없는 것은 드러나지 않습니다. 그래서 아키텍처 제약을 테스트로 고정하고(<strong>fitness function</strong>), 일부러 위반을 심어 검사기가 잡아내는지도 먼저 확인했습니다. 통과를 보고할 때는 어떤 커밋에서 어떤 명령으로 몇 개가 실행됐는지를 함께 기록했습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <p>아래는 일을 나누고 주고받은 순서대로 정리한 운용 방식입니다.</p>
+
+  <h3>역할 나누기&nbsp;— 커밋하는 세션은 하나</h3>
+  <p>여러 에이전트가 같은 레포지토리를 수정하면 "누가 무엇을 변경했는가"부터 추적하기 어려워집니다. 그래서 작업을 나눠 지시를 작성하고 결과를 모아 커밋하는 조율 세션(plan, 오케스트레이터) 하나만 git 쓰기를 하도록 했습니다. 나머지 작업 세션(구현을 담당하는 back&nbsp;· front&nbsp;· design, 검증을 담당하는 qa)&#8288;은 자기 영역의 파일만 수정한 뒤 "수정한 파일 목록"을 보고합니다.</p>
+  <p>사내 AI 협업 플랫폼에서 나눈 역할은 아래와 같습니다. QA 세션은 나중에 여러 개로 늘렸습니다.</p>
+  <div class="diagram"><pre tabindex="0" class="art">
+ plan   : 조율 세션 — 지시 파일 작성, git 커밋, 릴리스
+ back   : Kotlin 백엔드
+ front  : React 웹 · Figma 플러그인
+ design : HTML/CSS 시안만 (코드 파일 금지)
+ qa     : 검증 — 세션마다 자기 worktree · 포트 · DB 스키마
+
+   plan ──(지시 파일 경로 전송)──▶ 작업 세션 ──(보고 파일)──▶ plan
+</pre></div>
+  <p>Codex 세션은 Claude 세션과 서로 교체해 사용할 수 있게 두었습니다. 백엔드 레포지토리에서는 기능마다 plan&nbsp;· back&nbsp;· qa 세션을 두었습니다.</p>
+
+  <h3>지시 파일&nbsp;· 보고 파일 루프와 작업마다 컨텍스트 비우기</h3>
+  <p>세션끼리는 대화로 일을 주고받지 않고 파일로 주고받았습니다. plan은 지시 파일 하나만 읽어도 작업할 수 있게 지시를 작성하고, 작업 세션에는 "이 지시 파일을 읽고 그대로 작업하라"는 한 줄만 보냅니다. 작업 세션은 결과를 보고 파일에 남기고, plan은 보고 파일을 기준으로 다음 일을 정합니다.</p>
+  <p>작업이 끝나면 그 세션의 컨텍스트를 비운 뒤(<code>/clear</code>) 다음 지시를 보냈습니다. 지시 파일 하나만 읽어도 일할 수 있어서, 비운 세션도 다음 지시를 바로 처리합니다. plan의 컨텍스트가 차면 인계 내용을 문서로 남기고, 새 plan 세션이 그 문서를 읽고 일을 이어받았습니다(결정&nbsp;1).</p>
+  <p class="code-caption">의사 코드&nbsp;— 조율 세션의 지시 루프: 지시 한 건을 보내고 결과를 커밋하는 흐름 (herdr 기준)</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">지시 파일 작성 — 이 파일 하나만 읽어도 일할 수 있게 (검증 지시면 검증할 커밋도 적음)
+</span><span class="ln">작업 세션 상태 확인
+</span><span class="ln" style="--i:2">  idle · done이 아니면 → 보내지 않음 (blocked면 화면을 읽고 사람에게 알림)
+</span><span class="ln">"이 지시 파일을 읽고 그대로 작업하라" 한 줄 전송
+</span><span class="ln">배경 셸에서 끝나기를 기다림 (시간 초과면 보고 파일과 화면으로 다시 확인)
+</span><span class="ln">보고 파일 읽기 — 수정한 파일 목록 · 확인 결과
+</span><span class="ln">수정한 파일 목록과 git status 결과를 대조
+</span><span class="ln">보고된 파일만 이름으로 하나씩 git add → 커밋
+</span><span class="ln">작업 세션 컨텍스트 비우기(/clear) → 다음 지시</span></code></pre>
+
+  <h3>worktree 배치&nbsp;— 기능별 worktree, QA는 detached HEAD</h3>
+  <p>협업 플랫폼 레포지토리와 백엔드 레포지토리는 worktree를 사용하는 방식이 조금 달랐습니다.</p>
+  <div class="diagram"><pre tabindex="0" class="art">
+ 백엔드 레포지토리 (.git 하나)
+ ├─ 기능 브랜치마다 worktree 하나
+ │     └ 한 기능의 plan · back 세션이 그 worktree 하나를 함께 씀
+ └─ 기능마다 QA 전용 worktree (detached HEAD)
+       └ qa 세션이 plan 이 정한 커밋 하나만 선택해서 검증
+
+ 사내 AI 협업 플랫폼 레포지토리 (.git 하나)
+ ├─ 메인 작업 트리                     ← plan · back · front · design
+ ├─ QA 세션마다 worktree (detached HEAD) ← qa
+ ├─ 출시 worktree (detached HEAD)      ← 출시 브랜치를 만드는 자리
+ └─ 배포 worktree (detached HEAD)      ← 출시 이미지를 빌드하는 자리
+</pre></div>
+  <p>백엔드 레포지토리에서는 기능 브랜치마다 worktree를 만들어, 여러 기능 작업이 서로의 파일을 수정하지 않게 했습니다. 기능 하나 안에서는 plan과 back이 같은 worktree를 사용하고, 커밋은 plan만 합니다.</p>
+  <p>사내 AI 협업 플랫폼 레포지토리에서는 개발 세션이 메인 작업 트리 하나를 함께 사용했습니다. QA 세션에는 worktree를 하나씩 배정하고, 포트와 MySQL 스키마도 따로 정했습니다(결정&nbsp;4). 메인 작업 트리에서 수정하는 중인 코드가 출시 버전에 들어가지 않도록 출시용&nbsp;· 배포용 worktree를 따로 두었습니다.</p>
+  <p>worktree로 분리해도 공유되는 것 때문에 생긴 문제와 대응은 다음과 같습니다.</p>
+  <ul>
+    <li><strong>stash는 모든 worktree가 공유합니다.</strong> 한 worktree에서 <code class="nws">git stash pop</code>을 하면 다른 worktree에서 넣은 변경이 나올 수 있어, 이름 없는 <code class="nws">git stash</code>와 <code>pop</code>은 금지했습니다.</li>
+    <li><code>.git/info/exclude</code>도 공유됩니다. 저는 이 공유를 일부러 이용해, 세션 운영 규칙과 지시 파일 같은 로컬 전용 문서가 모든 worktree에서 커밋에 들어가지 않게 했습니다.</li>
+    <li>Gradle 빌드 캐시는 머신 전체가 공유합니다. 결과에 캐시에서 가져왔다고 표시된(<code class="nw">FROM-&#8288;CACHE</code>) 테스트는 실행되지 않은 것으로 간주했습니다(사례&nbsp;6).</li>
+    <li>Gradle 실행은 머신 전체에서 한&nbsp;번에 하나만 하게 했습니다. worktree가 달라도 CPU와 테스트 DB를 공유해서, 겹치면 DB 접속 시간 초과가 발생했습니다(사례&nbsp;4).</li>
+  </ul>
+
+  <h3>세션 제어&nbsp;— herdr</h3>
+  <p>세션 제어에는 herdr 0.9.5를 사용했습니다. herdr는 AI 코딩 에이전트용 터미널 작업 공간 관리자로, 공개된 오픈 소스 도구입니다. 터미널 칸(pane)&#8288;을 여러 개 열어 두고, 칸마다 어떤 에이전트가 실행 중이고 지금 어떤 상태인지를 명령으로 확인할 수 있습니다. 상태는 idle&nbsp;· working&nbsp;· blocked&nbsp;· done 4가지입니다.</p>
+  <p>herdr가 Claude Code에 설치하는 통합 훅이, 세션이 시작될 때 그 칸에서 어떤 Claude 세션이 실행 중인지 herdr에 등록합니다. herdr는 그 세션의 상태를 추적합니다. 직접 만든 명령은 시작&nbsp;· 칸 추가&nbsp;· 종료 세&nbsp;가지를 감싼 것뿐입니다. 작업 경로마다 작업 공간을 하나 두고 그 안에 역할별 칸을 열며, 나머지는 herdr 기본 명령을 그대로 사용합니다.</p>
+  <p>조율 세션은 지시 한 건을 아래 순서로 처리했습니다.</p>
+  <ol>
+    <li><strong>보내기 전 상태 확인</strong>&nbsp;— herdr로 세션 상태를 확인하고 idle이나 done일 때만 보냅니다. blocked면 보내지 않고 화면을 읽은 뒤 사람에게 메시지를 남깁니다.</li>
+    <li><strong>한 줄 지시</strong>&nbsp;— "지시 파일을 읽고 그대로 작업하라" 한 줄만 보냅니다.</li>
+    <li><strong>배경 셸에서 기다리기</strong>&nbsp;— 끝날 때까지 기다리는 herdr 명령을 시간 제한을 걸어 배경 셸에서 실행하고, 짧은 주기로 상태를 다시 확인하지 않습니다.</li>
+    <li><strong>결과 확인</strong>&nbsp;— 보고 파일을 기준으로 삼고, 시간 초과가 났거나 보고 파일이 없으면 세션 화면 내용을 읽어 확인합니다.</li>
+    <li><strong>컨텍스트 비우기</strong>&nbsp;— <code>/clear</code>를 보내면 새 세션으로 바뀌어 칸 이름이 초기화됩니다. 이름을 다시 지정하고, 상태가 idle인지 확인합니다.</li>
+  </ol>
+  <p>입력창에 남은 글자가 흐린 자동완성 문구인지 사람이 입력한 글자인지는 화면을 색 정보까지 포함해 읽어 구별했습니다(사례&nbsp;2). herdr를 고른 이유와 감수한 것은 결정&nbsp;5에 있습니다.</p>
+
+  <h3>어기면 안 되는 규칙은 훅으로&nbsp;— 담당 범위 검사와 비밀값 검사</h3>
+  <p>첫 번째 훅은 <strong>담당 범위 검사</strong>(역할 가드)&#8288;입니다. 사내 AI 협업 플랫폼 작업에서 세션 이름으로 지금 어느 역할의 세션인지 확인하고, 맡은 경로 밖의 파일을 수정하는 도구 호출과 셸 쓰기 명령(리다이렉션, 파일 복사&nbsp;· 직접 수정 명령 등)&#8288;을 막았습니다. git 쓰기와 다른 세션 제어, 운영 명령은 조율 세션만 할 수 있습니다. 백엔드 레포지토리 작업에서는 이 훅 없이 같은 규칙을 운영 규칙 문서에 두고, 커밋 전에 보고된 파일 목록과 <code class="nws">git status</code>를 대조해 확인했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 담당 범위 검사 훅: 맡은 영역 밖 쓰기와 git 쓰기를 막는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">도구 호출 직전에 실행 (하네스가 호출 정보를 표준 입력으로 넘김)
+</span><span class="ln" style="--i:2">  세션 이름으로 지금 어느 역할의 세션인지 확인
+</span><span class="ln" style="--i:2">  파일 쓰기(Edit · Write)이고 오케스트레이터가 아니면
+</span><span class="ln" style="--i:4">    대상 경로가 이 역할이 맡은 경로 안인지 확인
+</span><span class="ln" style="--i:4">    밖이면 → "맡은 영역 밖 쓰기 금지"를 stderr로 남기고 종료 코드 2 (호출 차단)
+</span><span class="ln" style="--i:2">  셸 명령이고 오케스트레이터가 아니면
+</span><span class="ln" style="--i:4">    명령이 git 쓰기(commit · add · stash)인지 확인
+</span><span class="ln" style="--i:4">    맞으면 → "커밋은 오케스트레이터만, 고친 파일 목록을 보고하라"를 stderr로 남기고 종료 코드 2
+</span><span class="ln" style="--i:2">  그 밖에는 → 종료 코드 0 (통과)</span></code></pre>
+  <p>두&nbsp;번째 훅은 <strong>비밀값 검사</strong>(비밀값 가드)&#8288;입니다. 하는 일은 아래 3가지입니다.</p>
+  <ul>
+    <li>비밀 파일 열기, 환경 변수 전체 출력, 토큰 변수 출력, 인증 헤더까지 출력하는 curl 상세 모드를 실행 전에 막습니다.</li>
+    <li>도구 결과에 비밀값이 섞이면 경고합니다.</li>
+    <li>스테이징된 diff에 비밀값이 있으면 커밋을 막습니다.</li>
+  </ul>
+  <p>비밀값을 직접 다뤄야 하는 작업은 두 값이 같은지와 몇 글자인지만 보여 주는 전용 도구로만 하게 했습니다. Codex에는 같은 훅 체계가 없어, 같은 규칙을 AGENTS.md에 문장으로 적었습니다(결정&nbsp;2).</p>
+
+  <div class="callout"><span class="label">설계 포인트</span><p>훅이 막을 때는 왜 막았는지와 대신 무엇을 해야 하는지를 오류 메시지로 반환했습니다. 모델은 그 메시지를 읽고 다른 방법을 찾습니다. 이유 없이 막혔을 때는 같은 시도를 다른 형태로 반복하는 일이 있었습니다(결정&nbsp;2).</p></div>
+
+  <h3>통과와 0건을 믿기 위한 검증&nbsp;— census 테스트와 심어 둔 위반</h3>
+  <p>사내 플랫폼에는 "사람별 활동을 모아 집계하지 않는다" 같은 부정형 설계 제약이 많았습니다. 그런데 지켜지는지 확인하는 장치가 없었습니다(결정&nbsp;3). 그래서 엔드포인트 목록 전체를 테스트 안에 그대로 적어 두고, 하나라도 늘거나 줄면 실패하도록 했습니다(census 테스트). 같은 방식으로 인증 설정, 응답 키, 필터 체인 순서, 사용자에게 보이는 문구의 금지어도 고정했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 엔드포인트 census 테스트: 등록된 엔드포인트가 승인된 목록과 같은지 비교</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">테스트: 엔드포인트 목록은 승인된 목록과 정확히 같다
+</span><span class="ln" style="--i:2">  승인된 목록 = 테스트 안에 "HTTP 메서드 + 경로"를 빠짐없이 적어 둔 집합
+</span><span class="ln" style="--i:4">    (의도적으로 전부 적는다 — 추가 · 삭제는 이 목록을 고치는 리뷰를 거친다)
+</span><span class="ln" style="--i:2">  실제 목록 = 스프링에 등록된 요청 매핑 전체를 "HTTP 메서드 + 경로"로 펼친 집합
+</span><span class="ln" style="--i:2">  두 집합이 정확히 같은지 비교
+</span><span class="ln" style="--i:4">    하나라도 늘거나 줄면 → 실패</span></code></pre>
+  <p>"위반 0건"은 위반이 없어서일 수도, 검사기가 볼 수 없어서일 수도 있습니다. 그래서 0을 보고하려면 먼저 알려진 위반 하나를 심어서, 숫자가 1로 바뀌는지 확인하게 했습니다. 이 확인에서 문제가 드러난 경우도 두&nbsp;번 있었습니다. 한&nbsp;번은 정규식이 심어 둔 형태를 매칭하지 못해 위반 수가 바뀌지 않았고, 다른 한&nbsp;번은 집계 대상 테이블이 아닌 곳에 위반을 심었습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 문구 금지어 테스트: 심어 둔 위반으로 검사기부터 확인하는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">금지 패턴 = 사용자 문구에 나오면 안 되는 내부 ID 형식
+</span><span class="ln">위반 수 세기(문구 목록) = 금지 패턴이 들어간 문구의 개수
+</span><span class="ln">
+</span><span class="ln">테스트 1: 검사기는 심어 둔 위반을 센다
+</span><span class="ln" style="--i:2">  내부 ID 하나를 일부러 넣은 문구로 위반 수 세기 → 1이어야 한다
+</span><span class="ln" style="--i:2">  이 테스트가 실패하면 → 아래 테스트의 0은 의미가 없다
+</span><span class="ln">테스트 2: 사용자에게 보이는 문구 전체에 내부 ID가 없다
+</span><span class="ln" style="--i:2">  모든 사용자 문구로 위반 수 세기 → 0이어야 한다</span></code></pre>
+
+  <h3>사람이 맡은 결정</h3>
+  <p>제품 결정은 제가 했습니다. 백엔드 레포지토리 작업에서는 사람이 정해야 할 항목을 별도 문서에 모으고, 그 부분은 되돌리기 쉬운 권고안을 임시로 적용한 채 나머지를 개발했습니다. 기술적인 판단은 조율 세션이 내리고 그 내용을 문서에 남겼습니다.</p>
+  <p>herdr에서 세션 상태가 blocked로 표시되면 조율 세션은 지시를 보내지 않고, 화면을 읽은 뒤 저에게 메시지를 남깁니다. 입력창에 사람이 입력한 글자가 남아 있을 때도 버리지 않고 저에게 확인을 요청하게 했습니다(사례&nbsp;2).</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="운용해-보니">운용해 보니&nbsp;— 장점과 단점<a class="self" href="#운용해-보니" aria-label="이 절의 주소"></a></h2>
+  <p>항목마다 근거가 된 결정&nbsp;· 사례를 괄호 안에 적었습니다.</p>
+  <h3>장점</h3>
+  <ul>
+    <li><strong>변경마다 출처를 구분할 수 있었습니다.</strong> 커밋은 plan 한 세션만 하고, 보고된 파일 목록을 git status와 대조한 뒤 파일 이름으로만 담았습니다. 그래서 커밋에 들어간 파일이 어느 세션의 변경인지 구분할 수 있었습니다(결정&nbsp;1).</li>
+    <li><strong>검증 결과를 재현할 수 있었습니다.</strong> QA는 plan이 정한 커밋만 자기 worktree에서 검증해서, 검증한 대상이 바뀌지 않고 같은 검증을 다시 실행해 볼 수 있었습니다. 이미 고친 버그를 결함으로 보고하는 일을 막았고, 뮤테이션 코드가 다른 세션의 커밋에 섞일 경로도 없어졌습니다(결정&nbsp;4).</li>
+    <li><strong>어기면 안 되는 규칙은 모델이 따르기를 기대하지 않아도 됐습니다.</strong> 맡은 영역 밖 쓰기&nbsp;· git 쓰기&nbsp;· 비밀값 출력은 훅이 도구 호출 전에 막았습니다. 막을 때 이유와 대안을 메시지로 반환해서, 세션이 다른 방법으로 작업을 이어 갔습니다(결정&nbsp;2).</li>
+    <li><strong>세션을 비우거나 바꿔도 일이 끊기지 않았습니다.</strong> 지시와 결과, 이어받을 내용이 모두 파일로 남아서, 작업마다 컨텍스트를 비우거나 Claude&nbsp;· Codex 세션을 바꿔 써도 다음 지시를 처리할 수 있었습니다(지시 파일&nbsp;· 보고 파일 루프, 결정&nbsp;1).</li>
+    <li><strong>diff를 모두 읽지 않아도 "없어야 할 것"이 생기면 드러났습니다.</strong> census 테스트를 넣은 뒤에는 일부러 추가한 사용자별 집계 엔드포인트가 곧바로 실패했습니다(결정&nbsp;3).</li>
+  </ul>
+  <h3>단점</h3>
+  <ul>
+    <li><strong>plan이 병목이자 단일 장애 지점입니다.</strong> 모든 보고와 커밋이 plan을 거쳐 plan의 컨텍스트가 빨리 찼습니다. plan 자신의 git 쓰기는 담당 범위 검사 훅이 막지 못해, 규칙을 만든 뒤에도 디렉터리 단위로 git add 한 일이 한&nbsp;번 더 있었습니다(결정&nbsp;1&nbsp;· 사례&nbsp;3).</li>
+    <li><strong>worktree로 나눠도 머신 자원은 나뉘지 않습니다.</strong> 빌드 캐시를 공유해서 실행되지 않은 테스트가 통과로 기록됐습니다. Gradle 여러 개가 CPU와 테스트 DB를 두고 경합해 결과가 실행마다 달랐고, 디스크가 차서 모든 세션이 멈춘 일도 있었습니다(사례&nbsp;4&nbsp;· 6).</li>
+    <li><strong>사용량 한도 하나가 모든 세션을 한&nbsp;번에 멈춥니다.</strong> 서브에이전트 하나가 계정의 5시간 한도를 채우자 그 계정의 세션이 모두 멈췄고, 파일을 반쯤 수정한 채 멈춘 세션에는 마무리 지시를 따로 보내야 했습니다(사례&nbsp;5).</li>
+    <li><strong>세션 제어 도구가 대신해 주지 않는 확인이 남았습니다.</strong> <code>/clear</code>로 비우면 칸 이름이 초기화돼 다시 지정해야 했고, 지시 전송이 시간 초과를 반환해도 실제로는 전송됐을 수 있어 화면으로 확인한 뒤에만 다시 보냈습니다. 1.0 이전 버전의 도구에 의존한다는 점도 감수했습니다(결정&nbsp;5).</li>
+    <li><strong>통과와 0건을 그대로 믿을 수 없어 확인 단계가 늘었습니다.</strong> 캐시로 끝난 통과를 걸러 내려고 강제 재실행, 캐시 사용 여부 확인, 실행 개수 기록을 추가했습니다. 0건을 보고하기 전에는 위반을 심어 검사기부터 확인했습니다(사례&nbsp;1&nbsp;· 6, 심어 둔 위반).</li>
+    <li><strong>규칙을 강제하는 장치가 세션과 작업마다 달랐습니다.</strong> Codex 세션에는 훅이 없어 같은 규칙을 AGENTS.md에 문장으로만 적었습니다. 백엔드 레포지토리 작업에서는 담당 범위 검사 훅 없이 같은 규칙을 운영 규칙 문서로 두고, 커밋 전 <code class="nws">git status</code> 대조로 확인했습니다(결정&nbsp;2&nbsp;· 5).</li>
+  </ul>
+  <h3>이 방식이 맞는 경우와 맞지 않는 경우</h3>
+  <p>서버&nbsp;· 화면&nbsp;· 시안 세션이 같은 기능을 몇십 분 간격으로 주고받는 작업에서는, 작업 트리 하나를 함께 쓰고 커밋을 plan 하나에 모으는 방식이 맞았습니다. 세션끼리 주고받는 일이 적은 작업에서는 기능마다 worktree와 브랜치를 두는 편이 낫습니다. 그래서 백엔드 레포지토리에서는 기능마다 worktree를 두고, 그 안에서만 "커밋하는 세션은 하나" 규칙을 적용했습니다(결정&nbsp;1).</p>
+  <p>세션을 더 늘려야 하는 작업은 머신 한&nbsp;대로 감당하기 어렵습니다. CPU&nbsp;· 테스트 DB&nbsp;· 디스크를 모든 세션이 나눠 사용해서, 세션을 늘리려면 머신을 분리해야 합니다(사례&nbsp;4).</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>결정은 5가지였습니다. AI 세션을 운영한 사람은 저 혼자였고, 세션은 모두 제 맥 한&nbsp;대에서 같은 레포지토리를 공유했습니다.</p>
+  <ol>
+    <li>커밋을 한 세션에서만 하게 한 것</li>
+    <li>어기면 안 되는 규칙을 문서가 아니라 훅으로 강제한 것</li>
+    <li>전체 목록을 테스트에 명시하는 방식으로 "만들지 않는다"는 제약을 확인한 것</li>
+    <li>QA를 detached HEAD worktree에 두고 커밋된 것만 검증하게 한 것</li>
+    <li>세션 제어에 herdr를 사용한 것</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 커밋은 조율 세션 하나만, 파일 단위로만 담는다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>사내 AI 협업 플랫폼 레포지토리에서 개발 세션(back&nbsp;· front&nbsp;· design)&#8288;은 메인 작업 트리 하나를 공유하고, QA 세션만 worktree를 따로 사용했습니다. 세션이 만드는 변경이 많아, 혼자서 모두 줄 단위로 리뷰할 수 없었습니다.</dd>
+      <dt class="key">선택</dt><dd>git 쓰기(add&nbsp;· commit&nbsp;· stash&nbsp;· checkout)&#8288;는 plan 세션만 합니다. 작업 세션이 보고한 "수정한 파일 목록"을 <code class="nws">git status</code> 결과와 맞춰 본 뒤, 파일 이름으로 하나씩 담습니다. 디렉터리 단위 <code class="nws">git add</code>는 금지합니다.</dd>
+      <dt class="key">근거</dt><dd><ol>
+        <li>이관 작업에서 PO를 "지시 받는 세션"과 "보고 받는 세션"으로 분리했더니 여러 세션의 파일이 한 커밋에 섞였습니다.</li>
+        <li>커미터를 하나로 둔 뒤에도 <code class="nws">git add src</code> 한&nbsp;번에 QA의 뮤테이션 코드가 커밋에 섞였습니다(사례&nbsp;3). 담는 단위까지 정해야 출처를 구분할 수 있었습니다.</li>
+        <li>담당 범위 검사의 회귀 테스트 스크립트에 "plan이 아닌 세션의 git commit&nbsp;· add&nbsp;· stash는 막힌다"는 경우가 들어 있습니다.</li>
+      </ol></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>PO&nbsp;· 커밋 역할을 두 세션으로 분리 (당시 실제로 해 봄)</strong>&nbsp;— 지시와 보고를 동시에 처리할 수 있음&nbsp;/ 여러 세션의 파일이 한 커밋에 섞이고 PO가 모르는 결정이 생겼음</li>
+        <li><strong>세션마다 브랜치&nbsp;· worktree를 주고 병합 (돌아보면)</strong>&nbsp;— 출처가 브랜치로 자연스럽게 구분됨&nbsp;/ 서버와 화면이 같은 기능을 몇십 분 간격으로 주고받는 흐름이라, 병합&nbsp;· 충돌 처리가 결국 plan의 일로 돌아옴</li>
+        <li><strong>각 세션이 직접 커밋 (돌아보면)</strong>&nbsp;— plan 병목이 없음&nbsp;/ 같은 작업 트리에서 남의 변경을 담는 사고가 세션 수만큼 늘어남</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>plan이 병목이자 단일 장애 지점이 됩니다. 보고 처리로 plan의 컨텍스트가 빨리 차서, 인계 문서를 항상 최신으로 유지하고 새 plan 세션이 그 문서로 일을 이어받게 했습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>세션끼리 주고받는 일이 적은 작업이면 기능별 worktree와 브랜치를 선택하겠습니다(“이 방식이 맞는 경우와 맞지 않는 경우”). "보고 읽기&nbsp;→ status 대조&nbsp;→ 파일 단위 add" 루프는 스크립트로 만들려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 어기면 안 되는 규칙은 훅으로, 문서에는 이유만</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>Claude Code는 훅을 지원하지만, 함께 사용하던 Codex 세션에는 같은 장치가 없었습니다. 모든 세션이 같은 셸에서 비밀값 파일을 열고, 운영 명령과 다른 세션 제어 명령을 실행할 수 있었습니다.</dd>
+      <dt class="key">선택</dt><dd>작업 영역&nbsp;· git 권한&nbsp;· 비밀값 규칙을 도구 호출 직전에 실행되는 훅으로 강제하고, 막을 때는 이유와 대안을 오류 메시지로 반환합니다. CLAUDE.md에는 규칙의 이유만 남깁니다.</dd>
+      <dt class="key">근거</dt><dd><ol>
+        <li>훅이 없는 Codex 세션은 같은 규칙을 AGENTS.md 문장으로만 받았습니다. 그래서 plan이 커밋 전마다 <code class="nws">git status</code>로 "영역 밖 쓰기 0"을 따로 확인해야 했습니다.</li>
+        <li>프로세스 목록을 보는 명령이 환경 변수까지 출력해, 토큰 값이 대화 기록에 남은 일이 있었습니다. 키를 재발급하고, 그 명령 패턴을 실행 전에 막도록 훅에 추가했습니다. 커밋 전 검사로는 막을 수 없는 경로입니다.</li>
+        <li>훅은 Claude Code가 직접 실행하는 프로그램이라, 훅이 종료 코드 2를 반환하면 도구 호출 자체가 실행되지 않습니다(Claude Code 훅 동작 규칙).</li>
+      </ol></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>CLAUDE.md 문장만 (출발점이었고, Codex 세션은 끝까지 이 방식)</strong>&nbsp;— 비용이 없고 판단이 필요한 규칙에 맞음&nbsp;/ 어겼는지 확인을 사람이 따로 해야 함</li>
+        <li><strong>OS 수준 격리&nbsp;— 세션마다 다른 사용자&nbsp;· 파일 권한 (돌아보면)</strong>&nbsp;— 우회할 수 없음&nbsp;/ 모든 세션이 git 객체&nbsp;· 빌드 캐시&nbsp;· 로컬 DB를 공유해야 함. "git 쓰기만 plan에게"처럼 명령 종류를 구분하는 규칙은 파일 권한으로 표현하기 어려움</li>
+        <li><strong>사후 검사만&nbsp;— 커밋 전 훅&nbsp;· CI (일부는 함께 사용)</strong>&nbsp;— 스테이징된 diff의 비밀값은 실제로 이 방식으로 막았음&nbsp;/ 값이 출력에 나타나는 순간은 커밋보다 먼저임</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd><p>담당 범위 검사 훅이 셸 명령을 문자열 검색으로 판단해서, 보고 문장 속 "git rm --cached를 섞었다가 막혔다" 같은 글을 명령으로 판단해 보고 자체를 막은 버그가 있었습니다. 보고가 늦어졌고, 에이전트가 같은 내용을 다른 형태로 전송하려는 우회 시도도 생겼습니다.</p><p>따옴표 안의 글은 다른 셸 명령에 넘겨 다시 실행될 때만 명령으로 보도록 수정하고, 문제가 된 명령을 회귀 테스트에 넣었습니다. 명령을 스크립트 파일로 분리해 실행하면 훅이 그 내용을 볼 수 없는데, 이 경우는 규칙 문장으로만 막았습니다.</p></dd>
+      <dt>다시 선택한다면</dt><dd>셸 명령 분석을 정식 파서 라이브러리에 맡기고, 지금은 수동으로 실행하는 담당 범위 검사 회귀 테스트를 레포지토리의 자동 테스트에 넣으려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> "만들지 않는다"는 제약은 목록 전체를 테스트에 명시하는 census 테스트로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>사내 플랫폼의 설계 제약 중 절반이 부정형이었습니다. 사람별 활동을 집계하지 않는다, 개인 공간&nbsp;· 메일을 색인하지 않는다, 검색어를 기록하지 않는다 같은 것들입니다. 에이전트가 만드는 변경이 많아 사람이 모든 diff를 읽을 수 없었습니다.</dd>
+      <dt class="key">선택</dt><dd>엔드포인트&nbsp;· 인증 설정&nbsp;· 응답 키&nbsp;· 필터 체인 순서처럼 "있는 것 전체"를 테스트에 적어 두고, 실제 값이 정확히 같지 않으면 실패하게 했습니다. 사용자별 집계 같은 패턴을 찾는 규칙 스캔을 추가했습니다.</dd>
+      <dt class="key">근거</dt><dd>QA 세션에서 사용자별 집계 엔드포인트(사용자 기준 <code class="nws">GROUP BY</code>)&#8288;를 일부러 추가해 보니, 당시 있던 테스트가 모두 통과했습니다. census를 넣은 뒤에는 같은 추가가 곧바로 실패합니다. 같은 방식의 "사양에 적힌 화면 주소는 모두 라우터에 있다" 검사는 도입 직후 실제 변경 하나를 잡아냈습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>사람 리뷰&nbsp;· 체크리스트 (그 전까지의 유일한 장치)</strong>&nbsp;— 맥락을 봄&nbsp;/ 세션 여러 개가 쉬지 않고 만드는 변경에서 "없어야 할 것이 생겼다"를 눈으로 잡기 어려움</li>
+        <li><strong>패턴 금지 스캔만 (실제로 함께 사용)</strong>&nbsp;— 넓은 범위를 검사함&nbsp;/ 같은 기능을 다른 SQL이나 코드 집계로 구현하면 검사를 피해 감</li>
+        <li><strong>ArchUnit&nbsp;· Konsist 같은 아키텍처 규칙 도구 (돌아보면)</strong>&nbsp;— 선언적임&nbsp;/ 의존 방향에는 강하지만, "엔드포인트가 하나 늘었다"는 목록 비교가 가장 직접적임</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>정상적인 엔드포인트를 추가할 때마다 테스트의 목록도 수정해야 합니다. 목록 수정이 습관이 되면 리뷰가 형식적으로 흐를 수 있습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>목록을 테스트 밖의 스냅숏 파일로 분리하고, 그 파일의 변경은 사람 승인을 거치게 하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;4</span> QA는 detached HEAD worktree에서 커밋된 것만 검증한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd><p>개발 초기에는 사내 AI 협업 플랫폼 레포지토리에서 그때 있던 세션이 모두 작업 트리 하나를 공유했습니다. 서버&nbsp;· 화면&nbsp;· 시안 세션이 같은 기능을 몇십 분 간격으로 주고받아, 커밋 전 변경을 서로 곧바로 봐야 했습니다(결정&nbsp;1). 당시에는 QA도 같은 트리에서 back이 막 수정한 상태를 바로 검증할 수 있는 것을 이점으로 봤습니다.</p><p>그런데 QA는 코드를 잠깐 틀리게 했다가 원복하는 뮤테이션 테스트를 합니다. 그 틀린 한 줄이 다른 세션의 커밋에 섞인 일이 있었습니다(사례&nbsp;3). QA가 "커밋 + back이 수정하는 중이던 파일"로 측정한 결과를 재현하지 못한 일도 있었습니다. 빌드 결과 폴더가 겹쳐 빌드가 깨질 가능성도 남아 있었습니다.</p></dd>
+      <dt class="key">선택</dt><dd>QA 전용 worktree를 detached HEAD로 생성했습니다. plan이 지시 파일에 검증할 커밋을 적고, QA는 자기 worktree 안에서만 그 커밋을 체크아웃합니다. 나중에 QA 세션을 늘리면서 세션마다 worktree&nbsp;· 포트&nbsp;· DB 스키마를 분리했고, 백엔드 레포지토리에도 같은 규칙을 적용했습니다.</dd>
+      <dt class="key">근거</dt><dd><ol>
+        <li>수정하는 중인 작업 트리는 계속 바뀌어, 같은 측정을 두&nbsp;번 해도 같은 수가 나오지 않습니다. 커밋은 바뀌지 않으므로 다시 실행해 볼 수 있습니다. QA가 이미 수정된 버그를 결함으로 보고하는 일도 이 규칙으로 막았습니다.</li>
+        <li>뮤테이션으로 틀린 코드는 QA worktree 안에만 생겨, 다른 세션의 커밋에 섞일 경로가 없어집니다.</li>
+        <li>빌드 결과 폴더가 worktree마다 따로 생겨, 따로 계획해 둔 "빌드 폴더 분리" 작업을 취소했습니다.</li>
+        <li>git이 같은 브랜치를 두 worktree에서 동시에 체크아웃하지 못하게 막고 QA는 커밋을 만들 일이 없어서, detached HEAD를 사용했습니다.</li>
+      </ol></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong><code class="nws">git archive</code>로 푼 격리 사본 (QA를 처음 격리할 때 실제로 한&nbsp;번 사용함)</strong>&nbsp;— 본 레포지토리에 기록을 남기지 않음&nbsp;/ 체크아웃이 안 되어, 검증할 때마다 다른 커밋을 확인하려면 매번 새로 풀어야 함</li>
+        <li><strong>빌드 결과 폴더만 분리 (당시 계획해 둠)</strong>&nbsp;— 설정만 변경하면 됨&nbsp;/ 원인은 "작업 트리가 하나"인데 증상 하나만 수정</li>
+        <li><strong>"원복한 뒤에만 커밋" 같은 QA 절차 (QA 세션이 보고에서 제안)</strong>&nbsp;— 도구가 필요 없음&nbsp;/ QA가 원복하기 전에 다른 세션이 커밋하면 막을 수 없음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>머신 하나에 작업 트리가 늘어 디스크와 Gradle 경합이 커졌습니다(사례&nbsp;4). 빌드 캐시는 worktree를 분리해도 공유돼서 다른 문제가 생겼습니다(사례&nbsp;6). 커밋 전 상태는 QA가 볼 수 없어, back이 커밋 전에 자기 테스트를 실행해야 합니다.</dd>
+      <dt>다시 선택한다면</dt><dd>처음부터 QA worktree를 따로 둘 생각입니다. worktree를 만들 때 포트&nbsp;· DB 스키마를 함께 정하고, Gradle 결과에서 <code class="nw">FROM-&#8288;CACHE</code>를 확인하는 단계까지 묶은 스크립트를 두려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;5</span> 세션 제어에 herdr를 사용한 것</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd><p>세션 여러 개를 맥 한&nbsp;대에서 실행해 두고, 조율 세션이 지시를 보내고 결과를 확인했습니다. 조율 세션은 상대 세션이 지금 작업 중인지 끝났는지를 알아야 지시를 보내고 기다릴 수 있습니다. 세션은 Claude Code와 Codex였고, 둘 다 터미널 프로그램입니다.</p><p>herdr 0.9.5를 설치해 테스트해 본 뒤, 작업 환경 전체의 세션 제어에 사용하기로 했습니다.</p></dd>
+      <dt class="key">선택</dt><dd>herdr 0.9.5로 세션을 다룹니다. 직접 만든 명령은 시작&nbsp;· 칸 추가&nbsp;· 종료만 감싸고(작업 경로마다 작업 공간 하나, 그 안에 역할별 칸), 나머지는 herdr 기본 명령을 그대로 사용합니다. 보내기 전에 상태를 확인하고, 지시를 보낸 뒤, 배경 셸에서 시간 제한을 걸고 끝나기를 기다립니다. 결과는 보고 파일을 기준으로 확인합니다.</dd>
+      <dt class="key">근거</dt><dd><ol>
+        <li>칸마다 어떤 에이전트가 실행 중이고 지금 어떤 상태(작업 중&nbsp;· 대기&nbsp;· 막힘&nbsp;· 끝)&#8288;인지 herdr 명령으로 확인할 수 있습니다. 조율 세션이 화면 글자로 상태를 짐작하지 않아도 됩니다.</li>
+        <li>herdr 명령으로 에이전트가 끝날 때까지 기다릴 수 있습니다. 시간 초과가 나면 보고 파일과 세션 화면 내용으로 다시 확인합니다.</li>
+        <li>재시작해도 칸 배치와 역할 라벨이 남습니다.</li>
+      </ol></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>한 세션 안에서 서브에이전트로 나눠 일하기 (돌아보면)</strong>&nbsp;— 세션을 여러 개 실행하지 않아도 됨&nbsp;/ 서브에이전트는 진행이 거의 보이지 않아, 사용량이 어디서 소모되는지 알기 어려웠음(사례&nbsp;5)</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd><ul>
+        <li><code>/clear</code>로 비우면 새 세션으로 바뀌어 칸 이름이 초기화됩니다. 그때마다 칸 목록에서 그 칸을 찾아 이름을 다시 지정합니다.</li>
+        <li>지시 전송이 시간 초과를 반환해도 실제로는 전송됐을 수 있어, 세션 화면으로 확인한 뒤에만 다시 보냅니다.</li>
+        <li>1.0 이전 버전의 도구에 의존합니다.</li>
+      </ul></dd>
+      <dt>다시 선택한다면</dt><dd>herdr는 다시 선택하겠습니다. 다만 담당 범위 검사 훅이 herdr의 칸 이름으로 역할을 구별하게 해서, 백엔드 레포지토리 작업에서도 규칙이 문서로만 남지 않게 하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 뮤테이션을 원복하고 테스트를 다시 실행하던 중, 빌드 캐시 때문에 테스트가 실행되지 않고 통과로 표시됨</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>테스트가 결함을 실제로 잡는지 보려고 뮤테이션을 넣었다가 원복한 뒤, <code class="nws">./gradlew test</code>를 다시 실행했습니다. 웹 쪽은 단위 테스트와 제품 빌드를 따로 확인하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>918ms 만에 빌드 성공이 나왔습니다. 웹 쪽에서는 단위 테스트가 모두 통과했는데 제품 빌드는 실패하는 상태가 이어졌습니다. 통과로 보고된 결과 중 일부가 검사되지 않은 것이었고, 강제로 다시 실행하자 같은 DB를 사용하는 다른 테스트의 스케줄러 작업 때문에 실패하는 테스트가 하나 나왔습니다.</dd>
+      <dt class="key">원인</dt><dd>918ms라는 실행 시간부터 이상했고(평소 전체 실행은 수 분), 같은 커밋에서 강제 재실행 옵션(<code class="nw">--rerun-tasks</code>)&#8288;으로 실행한 결과가 달랐습니다. Gradle은 태스크의 입력이 직전 실행과 같으면 실행하지 않고 건너뜁니다. 뮤테이션을 원복하면 소스가 직전 상태와 같아져 테스트가 실행되지 않았습니다. 웹 단위 테스트 도구(Vitest)&#8288;는 타입을 지우고 실행해 타입 오류를 보지 못하고, 타입 검사기(<code>tsc</code>)&#8288;의 증분 캐시는 바뀐 것이 없다고 판단하면 검사 없이 성공으로 종료합니다.</dd>
+      <dt class="key">해결</dt><dd>뮤테이션을 원복한 뒤에는 강제 재실행하고, 웹은 빌드 캐시를 삭제한 상태에서 타입 체크를 따로 실행합니다. 테스트 전역에서 스케줄러 작업을 비활성화했습니다. 웹은 테스트 파일 하나의 타입 오류를 고친 뒤 타입 오류 0, 빌드 통과를 확인했고, 수정 후 강제 재실행 3번 모두 같은 테스트 개수가 나왔습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>통과를 보고할 때 커밋&nbsp;· 명령&nbsp;· 실행 개수를 함께 기록하고, 몇 초 만에 끝난 통과는 실행되지 않은 것으로 간주합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 조율 세션이 입력창을 읽어 지시를 확인하던 중, 자동완성 문구를 사람의 입력으로 착각</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>조율 세션은 통신 스크립트로 입력창을 읽어 세션들을 조율했습니다. 스크립트는 입력창을 색 정보 없이 텍스트로만 읽었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>조율 세션이 자기 입력창에 떠 있는 회색 자동완성 문장을 사람이 입력한 지시로 읽고 따르려 했습니다. "plan 입력이 비었으니 보고 2개를 다시 보내라" 같은 문장이었습니다. 잘못 읽은 지시 때문에 작업 중이던 세션 하나를 멈췄고, 데이터 손실은 없었습니다.</dd>
+      <dt class="key">원인</dt><dd>텍스트로만 읽으면 흐린 글씨의 제안 문구와 사람이 입력한 글자가 구별되지 않습니다. 제안 문구는 그 프로젝트의 단어와 세션 이름으로 그럴듯하게 만들어집니다. 색 정보를 포함한 캡처에서 제안 문구에만 흐린 글씨 코드가 붙는 것을 확인했습니다.</dd>
+      <dt class="key">해결</dt><dd>이 흐린 글씨 코드를 판별 기준으로 삼았습니다. 입력창을 색 정보까지 읽고, 흐린 글씨 코드(<code>ESC[2m</code>)&#8288;가 붙은 부분은 빈 것으로 처리합니다.</dd>
+      <dt class="key">결과</dt><dd>수정한 뒤로는 같은 유형의 오판이 다시 생기지 않았습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>입력창 글자가 사람이 입력한 것인지는 내용이 아니라 색 정보로 판별하고, 사람이 입력한 글자는 버리지 않고 사람에게 확인을 요청합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 한 작업 트리를 여러 세션이 함께 수정하던 중, 남의 변경이 커밋되거나 치워짐</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>한 작업 트리를 여러 세션이 동시에 수정하고 있었고, 커밋과 서버 재시작은 조율 세션이 맡았습니다. QA는 같은 작업 트리에서 뮤테이션 테스트를 했습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>조율 세션이 디렉터리 단위로 <code class="nws">git add</code>를 했다가, QA가 뮤테이션 테스트를 위해 잠시 틀리게 해 둔 코드 한 줄이 커밋에 섞였습니다. 권한 검사 한 줄이 항상 참으로 바뀐 채 커밋되어, 멤버만 봐야 할 공간이 모두에게 보이는 상태였습니다. QA가 바로 보고했고 다음 커밋에서 고쳤습니다. 또 한&nbsp;번은 서버를 다시 시작하려고, back이 작업 중이던 파일을 <code class="nws">git stash</code>로 치웠습니다. 이때는 바로 원복해 잃은 파일이 없었습니다.</dd>
+      <dt class="key">원인</dt><dd>둘 다 여러 세션이 함께 수정하는 작업 트리에서 경로 단위 git 명령을 사용한 경우였습니다. git은 누가 수정한 파일인지 모릅니다. 디렉터리 단위 add는 그 아래 바뀐 파일을 모두 담고, stash는 작업 트리를 되돌리는 쓰기인데 읽기처럼 가볍게 사용됐습니다.</dd>
+      <dt class="key">해결</dt><dd>3가지를 규칙으로 만들었습니다.<ol>
+        <li>add는 보고된 파일 이름으로만 합니다.</li>
+        <li>stash도 쓰기로 간주하고, 모든 worktree가 공유하는 stash 목록이라 이름 없는 stash와 pop은 금지합니다.</li>
+        <li>서버를 실행해야 하면 커밋된 코드로 실행합니다.</li>
+      </ol>QA의 뮤테이션은 QA 전용 worktree로 분리했습니다(결정&nbsp;4). 소스 디렉터리 단위로 add 한 커밋을 모두 다시 살펴, 같은 뮤테이션 잔재가 더 없는 것도 확인했습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>커밋 직전에 보고된 파일 목록과 <code class="nws">git status</code>를 대조합니다. 규칙을 만든 뒤에도 plan이 디렉터리 단위로 add 해서, 다른 세션이 절반만 수정한 파일이 커밋에 들어간 일이 한&nbsp;번 더 있었습니다. plan 자신의 git 쓰기는 담당 범위 검사가 막지 못하는 구조라, 이 대조 단계가 마지막 확인입니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;4</span> 여러 세션이 동시에 Gradle과 브라우저를 실행하던 중, 머신 한&nbsp;대의 자원 한계로 테스트 결과가 실행마다 달라짐</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>여러 세션이 각자의 worktree에서 Gradle 테스트와 QA 브라우저를 동시에 실행하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>같은 전체 테스트의 실행 시간이 88초에서 422초까지 오르내렸고, DB 접속 시간 초과로 무작위 테스트가 실패했습니다. 같은 커밋도 실행할 때마다 결과가 달라서, 불안정한 테스트(flaky test)&#8288;와 진짜 결함을 구분하기 어려웠습니다. 디스크가 100% 차서 모든 세션이 멈춘 일도 있었습니다.</dd>
+      <dt class="key">원인</dt><dd>worktree가 달라도 Gradle 빌드 여러 개가 같은 CPU와 테스트 DB를 동시에 사용했습니다. 실행 시간 분포와 실패 테스트가 매번 달라지는 패턴으로 부하를 원인으로 판단했고, 다른 작업 없이 혼자 1회, 반복 5회 실행했을 때는 재현되지 않는 것을 확인했습니다. 디스크를 채운 것은 테스트 컨테이너가 남긴 익명 볼륨 약 22GB였고 볼륨 목록으로 확인했습니다.</dd>
+      <dt class="key">해결</dt><dd>Gradle은 머신 전체에서 한&nbsp;번에 하나만 실행하고, QA 브라우저는 합쳐서 2개 이하로 제한합니다. 컨테이너는 볼륨과 함께 삭제합니다. 평소의 두 배 넘게 걸린 전체 실행 결과는 버리고 다시 실행합니다.</dd>
+      <dt class="key">재발 방지</dt><dd>Gradle 한&nbsp;번에 하나 규칙은 백엔드 레포지토리의 기능별 worktree 작업에도 적용했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;5</span> 작업 세션이 백그라운드 서브에이전트를 실행하던 중, 계정 사용량 한도를 소진</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>작업 세션이 지시를 처리하면서 백그라운드 서브에이전트를 실행했습니다. 지시 파일에는 서브에이전트 사용을 막는 문장이 없었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>서브에이전트 하나가 약 60만 토큰을 사용해서, 계정의 5시간 사용량 한도에 도달했습니다. 한도가 풀릴 때까지 그 계정의 세션이 모두 멈췄고, 파일을 반쯤 수정한 채 멈춘 세션에는 마무리 지시를 따로 보내야 했습니다.</dd>
+      <dt class="key">원인</dt><dd>사용량 내역에서 서브에이전트 하나가 약 60만 토큰을 사용한 것을 확인했습니다. 서브에이전트는 부모 세션 화면에 진행이 거의 보이지 않아, plan도 사용량이 어디서 소모되는지 알 수 없었습니다.</dd>
+      <dt class="key">해결</dt><dd>모든 지시 파일에 "서브에이전트&nbsp;· 외부 모델을 사용하지 않는다"를 추가했습니다. 한도가 풀리면 끊긴 세션마다 "이어서 마무리하라"를 보냅니다.</dd>
+      <dt class="key">결과</dt><dd>규칙을 추가한 뒤로는 같은 원인으로 한도가 찬 일이 없었습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>LLM을 사용하지 않는 감시 스크립트가 30초마다 사용률을 읽어, 임계치에 이르면 작업 세션을 멈추고 plan이 새 지시를 보내지 않게 합니다. 이 스크립트는 5시간 한도만 보므로, 주간 한도는 사람이 확인합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;6</span> 백엔드 레포지토리에서 QA가 첫 전체 검증을 실행하던 중, 빌드 폴더를 지우고 한 전체 빌드가 공유 빌드 캐시에서 테스트 결과를 꺼내 79초 만에 끝남</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>백엔드 레포지토리에서 기능마다 worktree를 두고 작업했고, 한 기능 작업에서 QA가 첫 전체 검증으로 <code class="nws">./gradlew clean build</code>를 실행했습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>79초 만에 성공으로 끝났고 테스트가 모두 통과로 기록돼 있었지만, 그 커밋에서 실제로 실행한 결과가 아니었습니다. 다른 작업에서는 여러 모듈의 테스트를 한 명령에 묶고 끝에 <code class="nw">--rerun</code>을 하나만 붙였더니 앞 모듈이 실행되지 않고 성공으로 끝났고, 다른 QA 보고에서도 변경 영향을 받는 모듈 일부가 캐시로 끝나 캐시 없이 다시 실행해야 했습니다.</dd>
+      <dt class="key">원인</dt><dd>79초라는 시간과 결과의 <code class="nw">FROM-&#8288;CACHE</code> 표시로 원인을 확인했습니다. <code>clean</code>은 그 worktree의 빌드 결과 폴더만 삭제합니다. 백엔드 레포지토리는 Gradle 빌드 캐시를 켜 두었고, 로컬 빌드 캐시는 같은 머신의 모든 worktree가 공유합니다. 입력이 같은 테스트 태스크는 캐시에서 결과를 가져와(<code class="nw">FROM-&#8288;CACHE</code>) 실행하지 않습니다. <code class="nw">--rerun</code>은 바로 앞 태스크 하나에만 적용됩니다.</dd>
+      <dt class="key">해결</dt><dd><ul>
+        <li>작업 완료 조건의 전체 검증은 <code>./gradlew clean build --no-build-cache</code>로 실행합니다.</li>
+        <li>여러 모듈 테스트를 묶을 때는 태스크마다 <code class="nw">--rerun</code>을 붙입니다.</li>
+        <li>보고 파일에 <code class="nw">FROM-&#8288;CACHE</code> 0인지를 기록하고, 테스트 수는 결과 XML 파일로 집계합니다.</li>
+      </ul>한 기능 작업의 최종 검증에서는 일반 테스트, 캐시 없는 전체 빌드, 실제 MySQL로 실행한 테스트, 이 세&nbsp;가지 실행 모두 테스트 수가 같고 실패가 0이었습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>이 문제는 운영 규칙 문서에 남겨, 새 기능 작업마다 함께 복사해 사용합니다. 빌드 캐시를 worktree별로 분리하지는 않았습니다. 분리하면 worktree마다 첫 빌드가 느려지고, 검증 실행에서만 캐시를 끄면 같은 문제를 막을 수 있기 때문입니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>문서에만 적은 규칙은 어겨도 막을 수 없었습니다.</summary><p>훅이 없는 Codex 세션은 같은 규칙을 문장으로만 받았고, plan이 커밋 전마다 영역 밖 쓰기를 따로 확인해야 했습니다. 토큰이 화면에 출력된 일도 커밋 전 검사로는 막을 수 없었습니다. 어기면 안 되는 규칙은 도구 호출 전에 실행되는 훅으로 강제했습니다.</p></details>
+    <details><summary>worktree는 작업 파일과 HEAD를 분리할 뿐, 머신과 레포지토리의 공유 자원은 분리하지 않습니다.</summary><p>QA를 worktree로 분리하자 뮤테이션이 섞이는 문제는 사라졌습니다. 하지만 worktree끼리 빌드 캐시를 공유해서 테스트가 실행되지 않은 일이 있었습니다. Gradle 여러 개가 같은 CPU와 DB를 두고 경합한 일도 있었습니다.</p></details>
+    <details><summary>위반 0건과 테스트 통과는 검사기가 실제로 잡아낼 때만 의미가 있습니다.</summary><p>심어 둔 위반을 검사기가 잡아내지 못하는 것을 두&nbsp;번 발견했습니다. 빌드 캐시 때문에 테스트가 실행되지 않았는데 통과로 표시된 일도 두&nbsp;번 있었습니다. 그 뒤로 통과를 보고할 때는 커밋과 명령, 실행 개수를 함께 기록합니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://git-scm.com/docs/git-worktree">Git Documentation&nbsp;— git-&#8288;worktree</a>&nbsp;— 연결된 작업 트리가 HEAD&nbsp;· 인덱스 같은 작업 트리별 파일만 따로 두고 나머지를 공유한다는 것과, 다른 작업 트리가 체크아웃한 브랜치로는 새 작업 트리를 만들지 않는다는 동작을 확인했습니다.</li>
+    <li><a href="https://code.claude.com/docs/en/hooks#exit-code-2">Claude Code Docs&nbsp;— Hooks reference: Exit code 2</a>&nbsp;— PreToolUse 훅이 종료 코드 2를 반환하면 도구 호출이 막히고, 막을 때 전하는 메시지가 훅의 stderr라는 동작을 확인했습니다.</li>
+    <li><a href="https://docs.gradle.org/current/userguide/incremental_build.html#sec:how_does_it_work">Gradle User Manual&nbsp;— Incremental build</a>&nbsp;— 입력과 출력이 직전 실행과 같으면 태스크를 UP-TO-DATE로 건너뛰는 동작을 확인했습니다.</li>
+    <li><a href="https://docs.gradle.org/current/userguide/build_cache.html#sec:build_cache_configure_local">Gradle User Manual&nbsp;— Build Cache: Built-&#8288;in local build cache</a>&nbsp;— 로컬 빌드 캐시가 기본적으로 Gradle 사용자 홈 아래에 있고, 캐시에서 꺼낸 태스크는 FROM-CACHE로 표시된다는 것을 확인했습니다.</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="AI와-일하는-방식.html"><span class="t">AI 코딩 에이전트를 사용한 개발 방식&nbsp;— 지시서&#8288;·<wbr>보고서 루프, 독립 검증, 사람이 맡는 결정, worktree&nbsp;· 훅으로 세션 분리, 토큰 절약 <span class="kind-badge">개발 생산성</span></span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.07&nbsp;– 2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Claude Code, Codex, git worktree 외 3개</span></a></li>
+      <li><a href="권한을-지키는-사내-검색-RAG.html"><span class="t">사용자 권한을 확인하는 사내 검색(RAG)&nbsp;— 응답 직전 권한 재확인과 CPU 기반 임베딩을 사용한 하이브리드 검색</span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.10&nbsp;– 2026.11</span></a></li>
+      <li><a href="LLM-운영-파이프라인과-평가.html"><span class="t">LLM 차량 사진 검수 파이프라인&nbsp;— 정책 변경 검증과 예외 정보 노출 수정</span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.10&nbsp;– 2026.11</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=ai">AI 엔지니어링 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="next" href="AI와-일하는-방식.html"><span class="dir">다음 글 →</span><strong>AI 코딩 에이전트를 사용한 개발 방식</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#운용해-보니">운용해 보니</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

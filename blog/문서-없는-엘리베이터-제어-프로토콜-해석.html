@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>문서 없는 엘리베이터 제어 프로토콜 해석 · 기술 노트</title>
+<meta name="description" content="명령 형식 문서가 없는 엘리베이터 서버와 연동하려고, 방재실 엘리베이터 서버로 가는 명령을 Wireshark로 캡처해 호기 · 층 · 방향 필드를 찾아내고 제조사 유형별 명령 생성 인터페이스로 만든 과정입니다.">
+<meta property="og:title" content="문서 없는 엘리베이터 제어 프로토콜 해석">
+<meta property="og:description" content="명령 형식 문서가 없는 엘리베이터 서버와 연동하려고, 방재실 엘리베이터 서버로 가는 명령을 Wireshark로 캡처해 호기 · 층 · 방향 필드를 찾아내고 제조사 유형별 명령 생성 인터페이스로 만든 과정입니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li class="is-open"><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a><ul>
+      <li><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html">BLE 스마트 출입</a></li>
+      <li><a href="문서-없는-엘리베이터-제어-프로토콜-해석.html" aria-current="page">문서 없는 엘리베이터 제어 프로토콜 해석</a></li>
+    </ul></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=network">네트워크&nbsp;· IoT</a><span class="period"><span class="k">작업 기간</span> 2021.03&nbsp;– 2021.04</span><span class="ctx">아파트 IoT 플랫폼</span></p>
+  <h1>문서 없는 엘리베이터 제어 프로토콜 해석</h1>
+  <p class="post-sub">패킷 캡처로 필드를 찾고 제조사별 인터페이스로 만들기</p>
+  <ul class="tags"><li>Wireshark</li><li>TCP</li><li>바이너리 프로토콜</li><li>엔디안</li><li>Netty</li><li>Kotlin</li><li>IoT</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 명령 형식 문서 없이 엘리베이터를 불러야 했다</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">명령 형식 문서가 없는 단지 엘리베이터 서버의 호출 명령 형식을 패킷 캡처로 알아내며 겪은 문제와 해결 과정을 정리했습니다. BLE 스마트 출입에서 엘리베이터를 로비로 부르려면 단지 방재실의 엘리베이터 서버가 인식하는 명령을 전송해야 했습니다. 엘리베이터 서버로 들어가는 명령을 Wireshark로 모두 캡처해 호기&nbsp;· 층&nbsp;· 방향이 어디에 어떤 방식으로 들어가는지 알아냈고, 알아낸 형식을 제조사 유형별 명령 생성 인터페이스로 묶었습니다. 이 글에는 실제 바이트 위치와 값은 적지 않고, 형식의 구조와 알아내는 방법만 정리했습니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li class="is-open"><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a><ul>
+      <li><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html">BLE 스마트 출입</a></li>
+      <li><a href="문서-없는-엘리베이터-제어-프로토콜-해석.html" aria-current="page">문서 없는 엘리베이터 제어 프로토콜 해석</a></li>
+    </ul></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 명령 형식 문서 없이 엘리베이터를 불러야 했다<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>아파트 IoT 플랫폼에서 BLE 스마트 출입 백엔드를 맡았을 때의 일입니다. 입주민이 공동현관을 BLE로 통과하면 클라우드가 단지 방화벽을 거쳐 방재실의 엘리베이터 서버에 TCP로 호출 명령을 보냅니다. 연결&nbsp;· 타임아웃&nbsp;· 재시도 같은 통신 쪽 설계는 <a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html">BLE 스마트 출입&nbsp;— Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기</a>에 적었고, 이 글은 그 명령의 내용을 어떻게 알아냈는지를 다룹니다.</p>
+  <p>엘리베이터 서버는 엘리베이터 업체 소유였고, 단지마다 업체가 달랐습니다. 명령 형식 문서는 받을 수 없었습니다. 다만 단지에는 이미 엘리베이터 서버로 호출 명령을 전송하고 있는 기존 시스템이 있었습니다. 문서는 없어도 실제로 오가는 명령은 있었기 때문에, 그 명령을 캡처해서 형식을 거꾸로 알아내기로 했습니다.</p>
+  <p>제약은 다음과 같았습니다.</p>
+  <ul>
+    <li>백엔드는 저 혼자였고, 짧은 일정 안에 설계부터 운영까지 끝내야 했습니다.</li>
+    <li>단지마다 엘리베이터 제조사와 그 앞단 연동 업체의 조합이 달라서, 한 단지의 형식을 알아내도 다른 단지에 그대로 적용할 수 있다는 보장이 없었습니다.</li>
+    <li>상대 서버는 업체 소유라 로그를 보거나 설정을 변경할 수 없었습니다. 명령이 맞았는지 알 방법은 응답 패킷과 실제로 엘리베이터가 움직이는지뿐이었습니다.</li>
+  </ul>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>패킷 캡처와 TCP 스트림</h3>
+  <p>Wireshark는 네트워크 인터페이스를 지나는 패킷을 저장하고, 프로토콜별로 풀어서 보여 주는 도구입니다. 캡처는 대상 트래픽이 실제로 지나가는 위치에서 해야 보입니다. 엘리베이터 서버로 가는 명령은 방재실 네트워크 안에서 오가기 때문에, 그 트래픽이 지나는 위치에서 캡처했습니다.</p>
+  <p>TCP 연결 하나에서 오간 바이트를 순서대로 모아 보는 기능을 사용하면 패킷 단위가 아니라 “이 연결에서 전송한 바이트 전체”를 16진수와 문자로 함께 볼 수 있습니다. 이 단지들의 기존 시스템은 명령 하나마다 연결을 새로 열고 닫았기 때문에, TCP 스트림 하나가 곧 명령 하나였습니다. 덕분에 명령의 시작과 끝을 따로 추측하지 않아도 됐습니다.</p>
+
+  <h3>명령 형식을 이루는 요소</h3>
+  <p>장비 제어용 명령 형식은 대체로 아래 요소의 조합입니다. 형식을 알아내는 일은 캡처한 바이트를 이 요소로 나누는 작업이었습니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>요소</th><th>흔한 형태</th><th>캡처에서 알아보는 법</th></tr></thead>
+    <tbody>
+      <tr><td>메시지 경계</td><td>시작&nbsp;· 끝 표지(시작&nbsp;· 끝을 뜻하는 제어 문자나 그 이름을 그대로 적은 문자열), 맨 앞 길이 필드, 고정 길이</td><td>모든 명령에서 맨 앞&nbsp;· 맨 뒤 바이트가 같다&nbsp;/ 맨 앞 값이 전체 길이와 맞는다&nbsp;/ 명령 길이가 늘 같다</td></tr>
+      <tr><td>고정부</td><td>명령 종류 코드, 버전, 예약 바이트</td><td>층&nbsp;· 호기&nbsp;· 방향을 변경해도 변하지 않는다</td></tr>
+      <tr><td>변수 필드</td><td>호기, 동, 세대, 층, 방향</td><td>한&nbsp;가지 조건만 변경한 명령끼리 비교하면 그 자리만 달라진다</td></tr>
+      <tr><td>값 표현</td><td>숫자 문자(ASCII), 이진 정수, 비트마스크, 고정 자릿수 0 채움</td><td>층 1&nbsp;→ 2&nbsp;→ 3 으로 변경할 때 바이트가 어떻게 달라지는지 확인한다</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>바이트 순서(엔디안)</h3>
+  <p>2바이트 이상의 정수는 큰 자리부터 기록하는 빅 엔디안과 작은 자리부터 기록하는 리틀 엔디안이 있습니다. 동 번호 101(16진수 0x0065)&#8288;은 빅 엔디안으로 <code class="nws">00 65</code>, 리틀 엔디안으로 <code class="nws">65 00</code>입니다. Java의 바이트 버퍼는 처음 만들면 빅 엔디안이고(Java SE 8&nbsp;— ByteBuffer.order()), Netty의 바이트 버퍼에는 리틀 엔디안으로 쓰는 메서드가 따로 있습니다(Netty API&nbsp;— ByteBuf). 문서가 없으면 엔디안도 캡처에서 알아내야 합니다. 값이 255를 넘는 경우(동 번호 101은 넘지 않지만 1201 같은 값)&#8288;를 캡처해 보면 어느 쪽 바이트가 달라지는지로 구분할 수 있습니다.</p>
+  <p>텍스트에도 바이트 순서가 있습니다. UTF-16LE는 영문자 하나를 2바이트로 표현하고 작은 자리부터 기록하기 때문에, 영문 텍스트가 캡처에서 <code class="nws">3C 00 6D 00 …</code>처럼 글자 사이에 <code>00</code>이 끼어 보입니다(Java SE 8&nbsp;— StandardCharsets). 이 패턴을 알면 깨진 바이너리처럼 보이는 데이터가 사실 텍스트라는 것을 바로 알 수 있습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <h3>1. 캡처를 명령 단위로 모으고 조건을 기록하기</h3>
+  <p>엘리베이터 서버로 들어가는 명령을 가능한 한 모두 캡처했습니다. 명령만으로는 무슨 뜻인지 알 수 없으니, 각 명령이 어떤 조건에서 전송된 것인지를 함께 정리해야 했습니다. 어느 동&nbsp;· 어느 라인의 몇 호기를, 몇 층으로, 어느 방향으로 부른 명령인지를 캡처 옆에 적어 두고, 형식이 서로 다른 단지는 따로 모았습니다.</p>
+
+  <h3>2. 고정부와 변수 필드 나누기</h3>
+  <p>같은 단지의 명령을 나란히 놓고 위치마다 값이 변하는지 확인했습니다. 모든 명령에서 같은 바이트는 경계 표지나 명령 종류 같은 고정부이고, 변하는 바이트가 변수 필드 후보입니다. 그다음 조건이 하나만 다른 명령끼리 비교했습니다. 층만 다른 두 명령에서 달라진 자리는 층, 호기만 다른 두 명령에서 달라진 자리는 호기입니다. 방향도 같은 방식으로 찾았습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 캡처 비교 절차: 한 조건만 다른 명령끼리 비교해 필드 위치를 찾는 순서</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">같은 단지의 명령들을 같은 길이끼리 묶기
+</span><span class="ln">각 위치마다
+</span><span class="ln" style="--i:2">  모든 명령에서 값이 같으면 → 고정부 후보
+</span><span class="ln" style="--i:2">  값이 바뀌면 → 변수 필드 후보
+</span><span class="ln">
+</span><span class="ln">변수 필드 후보마다
+</span><span class="ln" style="--i:2">  층만 다른 명령 쌍을 골라 바뀐 위치를 표시 → 층 필드
+</span><span class="ln" style="--i:2">  호기만 다른 쌍 → 호기 필드
+</span><span class="ln" style="--i:2">  방향만 다른 쌍 → 방향 필드
+</span><span class="ln">
+</span><span class="ln">필드마다 값 표현 확인
+</span><span class="ln" style="--i:2">  층을 1씩 바꿀 때 바이트 변화가 +1 이면 → 이진 정수
+</span><span class="ln" style="--i:2">  '1' '2' 처럼 문자 코드가 바뀌면 → 숫자 문자
+</span><span class="ln" style="--i:2">  자리를 옮겨 가며 1·2·4·8 이 나오면 → 비트마스크
+</span><span class="ln" style="--i:2">  255를 넘는 값에서 어느 바이트가 바뀌나 → 엔디안</span></code></pre>
+  <p>마지막으로, 알아낸 형식으로 명령을 직접 생성해서 기존 시스템이 전송하던 명령과 바이트 단위로 같은지 비교했습니다. 같으면 실제로 전송해서 엘리베이터가 그 층으로 오는지 확인한 뒤에 단지에 적용했습니다.</p>
+
+  <h3>3. 해석해 보니 형식이 이렇게 갈렸다</h3>
+  <p>여러 단지의 명령을 분석해 보니 프로토콜 형식을 크게 5가지 유형으로 나눌 수 있었습니다. 아래 표는 제조사를 알 수 없게 유형별 구조만 적은 것이고, 실제 바이트 위치&nbsp;· 고정값&nbsp;· 상수는 제외했습니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>유형</th><th>경계</th><th>호기&nbsp;· 위치</th><th>층</th><th>방향&nbsp;· 기타</th></tr></thead>
+    <tbody>
+      <tr><td>A. 표지 문자열 + 비트마스크 텍스트</td><td>시작&nbsp;· 끝 표지를 문자열로</td><td>호기 번호를 문자 하나로(숫자에 문자 코드 오프셋을 더함)</td><td>16진수 문자 한 자리가 층 4개를 나타내는 비트마스크</td><td>상행용&nbsp;· 하행용 비트마스크 묶음이 따로 있고, 부르지 않는 쪽은 0으로 채움</td></tr>
+      <tr><td>B. 길이 헤더 + 키=값 텍스트</td><td>맨 앞 고정 자릿수 10진 길이</td><td>동, 라인</td><td>숫자 문자</td><td>방향 단어. 같은 형식인데 단지에 따라 대소문자가 다름</td></tr>
+      <tr><td>C. 구분자 텍스트</td><td>앞뒤 고정 문자열, 필드는 구분자로</td><td>호기를 2자리 0 채움</td><td>숫자 문자</td><td>전송 시각으로 생성한 요청 ID. 응답이 늦게 오고 실패일 때 실패 문구가 들어감</td></tr>
+      <tr><td>D. 고정 길이 바이너리 (참조 번호)</td><td>고정 길이</td><td>그룹 번호 1바이트</td><td>“(엘리베이터 순번 − 1) × 상수 + 층”을 2바이트 빅 엔디안으로</td><td>같은 형식을 사용하는 두 제조사를 플래그 바이트 하나로 구분</td></tr>
+      <tr><td>E. 고정 길이 바이너리 (동&nbsp;· 세대)</td><td>시작&nbsp;· 길이&nbsp;· 끝 바이트</td><td>동 ID&nbsp;· 세대 ID를 각각 2바이트 리틀 엔디안으로</td><td>바이너리 안에 층 숫자를 ASCII 문자로 한 글자씩</td><td>명령 종류 바이트 하나</td></tr>
+    </tbody>
+  </table></div>
+  <p>몇 가지는 처음 보고 바로 알아보기 어려웠습니다.</p>
+  <ul>
+    <li><strong>층 비트마스크(A)</strong>&nbsp;— 층을 숫자로 적지 않고 비트 위치로 표현합니다. 6층이면 (6 − 1) ÷ 4 = 1 이고 나머지가 1이라, 두&nbsp;번째 자리에 2가 들어가고 나머지 자리는 0입니다. 층을 1씩 바꾸며 캡처하니 같은 자리에서 1&nbsp;· 2&nbsp;· 4&nbsp;· 8이 나온 뒤 다음 자리로 넘어가서 비트마스크라는 것을 알았습니다.</li>
+    <li><strong>참조 번호(D)</strong>&nbsp;— 층 필드가 엘리베이터마다 일정한 간격으로 밀려 있었습니다. 첫 번째 엘리베이터는 층 값이 그대로 들어가고, 두&nbsp;번째 엘리베이터부터는 같은 층이라도 큰 값이 들어갔습니다. 엘리베이터 순번별로 차이를 계산해 보니 일정한 상수였고, 그래서 “(엘리베이터 순번 − 1) × 상수 + 층”이라는 식을 세웠습니다. 이 값은 255를 넘기 때문에 2바이트이고, 빅 엔디안이었습니다.</li>
+    <li><strong>바이너리 속 문자(E)</strong>&nbsp;— 동&nbsp;· 세대는 이진 정수 리틀 엔디안인데, 층은 같은 메시지 안에서 숫자 문자로 들어갔습니다. 한 메시지 안에서도 필드마다 표현이 다를 수 있었습니다.</li>
+  </ul>
+  <p>단지 서버를 거쳐 호출하는 경로의 형식은 위와 또 달랐습니다. 맨 앞에 고정 자릿수 10진 길이가 있고 본문은 XML이었는데, 본문 전체가 UTF-16LE로 인코딩돼 있어 캡처에서는 글자 사이마다 <code>00</code>이 끼어 있었습니다. 길이 헤더도 같은 UTF-&#8288;16LE 문자로 들어 있었고, 그 값은 바이트 수가 아니라 본문의 글자 수였습니다. 바이트 수로 계산하면 두 배가 되어 맞지 않습니다.</p>
+
+  <h3>4. 해석한 형식을 인터페이스로 만들기</h3>
+  <p>형식은 달라도 명령에 들어가는 정보는 같았습니다. 어느 엘리베이터(호기&nbsp;· 그룹&nbsp;· 엘리베이터 순번&nbsp;· 동&nbsp;· 라인)&#8288;를, 몇 층으로, 어느 방향으로 부르는가입니다. 그래서 입력을 공통 모델 하나로 두고, 제조사 유형마다 “공통 입력&nbsp;→ 명령 바이트” 함수와 “응답 바이트&nbsp;→ 판정” 방식을 하나씩 두었습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 명령 생성부: 공통 입력을 받아 제조사 유형별 형식으로 변환하는 구조</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">공통 호출 입력
+</span><span class="ln" style="--i:2">  호기 번호, 그룹 번호, 엘리베이터 순번, 동, 라인, 세대, 호출 층, 방향
+</span><span class="ln">
+</span><span class="ln">명령 만들기(유형, 입력)
+</span><span class="ln" style="--i:2">  유형에 따라
+</span><span class="ln" style="--i:4">    표지 문자열 형식
+</span><span class="ln" style="--i:6">      → 호기 문자 + 층 비트마스크(방향별 자리)를 표지로 감쌈
+</span><span class="ln" style="--i:4">    키=값 형식
+</span><span class="ln" style="--i:6">      → "동·층/라인·방향" 본문 앞에 고정 자릿수 길이 붙임
+</span><span class="ln" style="--i:4">    구분자 형식
+</span><span class="ln" style="--i:6">      → 시각 요청 ID + 0 채운 호기 + 층을 구분자로 이음
+</span><span class="ln" style="--i:4">    참조 번호 형식
+</span><span class="ln" style="--i:6">      → 고정 길이 배열에 그룹 번호, 참조 번호(2바이트 빅 엔디안),
+</span><span class="ln" style="--i:8">        제조사 플래그
+</span><span class="ln" style="--i:4">    동·세대 형식
+</span><span class="ln" style="--i:6">      → 고정 길이 배열에 동·세대(2바이트 리틀 엔디안), 층 숫자 문자들
+</span><span class="ln" style="--i:2">  모르는 유형이면 → 보내지 않음
+</span><span class="ln">
+</span><span class="ln">응답 읽기(유형, 바이트)
+</span><span class="ln" style="--i:2">  텍스트 형식 → 문자열로 읽기
+</span><span class="ln" style="--i:2">  바이너리 형식 → 16진수 문자열로 풀기</span></code></pre>
+  <p>응답도 유형별로 읽는 방식을 구분했습니다. 텍스트 형식은 문자열로, 바이너리 형식은 16진수 문자열로 풀어 로그에 남겼습니다. 바이너리 바이트를 문자열로 변환하면 대부분 출력할 수 없는 문자라 알아볼 수 없기 때문입니다. 16진수로 남겨 두면 로그를 캡처 화면의 바이트와 그대로 대조할 수 있습니다. 요청도 바이너리 형식은 바이트 목록으로 기록했고, 단지 서버 경유 경로는 보낼 때와 같은 UTF-16LE로 응답을 읽었습니다.</p>
+  <p>엘리베이터마다 제조사 유형, 호기 번호, 엘리베이터 순번, 동&nbsp;· 라인, “BLE 디바이스&nbsp;→ 호출 층” 매핑을 데이터로 등록했습니다. 이미 알아낸 유형의 단지는 이 데이터만 넣으면 바로 연동할 수 있었습니다. 신규 단지 하나를 연동하는 데 1주 정도 걸리던 일이 1~2일로 줄었고, 처음 보는 형식이 나오면 그 형식의 함수 하나만 추가하면 됐습니다.</p>
+
+  <div class="callout"><span class="label">설계 포인트</span><p>형식은 단지마다 달라도 “어느 엘리베이터를, 몇 층으로, 어느 방향으로”라는 입력은 같았습니다. 입력을 공통 모델로 고정하고 형식 차이는 유형별 함수 안에만 두어서, 호출 흐름&nbsp;· 타임아웃&nbsp;· 이력 저장 코드는 형식이 늘어도 변경되지 않았습니다.</p></div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>이 작업에서 내린 결정은 2가지입니다.</p>
+  <ol>
+    <li>문서를 기다리지 않고 기존 명령을 캡처해 형식을 알아냈습니다.</li>
+    <li>알아낸 형식을 공통 입력 + 제조사 유형별 함수로 구현했습니다.</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 문서를 기다리지 않고 기존 명령을 캡처해 형식을 알아낸다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>엘리베이터 서버는 단지마다 다른 업체 소유였고, 명령 형식 문서는 받을 수 없었습니다. 다만 단지에는 이미 엘리베이터 서버로 호출 명령을 전송하는 기존 시스템이 있었습니다.</dd>
+      <dt class="key">선택</dt><dd>엘리베이터 서버로 들어가는 명령을 Wireshark로 모두 캡처하고, 조건이 하나만 다른 명령끼리 비교해 호기&nbsp;· 층&nbsp;· 방향 필드와 값 표현을 알아냈습니다.</dd>
+      <dt class="key">근거</dt><dd>기존 시스템이 전송하는 명령은 엘리베이터가 실제로 인식하는 명령이라, 그 바이트가 가장 정확한 명세였습니다. 명령 하나에 연결 하나를 사용하고 길이도 짧아서, TCP 스트림 하나를 명령 하나로 간주해 비교할 수 있었습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>업체에 명세를 받거나 연동 개발을 맡기기</strong>&nbsp;— 단지마다 업체가 달라 업체 수만큼 협의가 필요했고, 일정 안에 끝낼 수 없었음</li>
+        <li><strong>업체의 연동 장비나 게이트웨이를 도입하기</strong>&nbsp;— 단지마다 장비 비용과 설치가 필요하고, 결국 업체마다 다른 장비가 됨</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>캡처로 확인한 명령만 알 수 있어서, 기존 시스템이 사용하지 않는 기능(세대 층으로 호출하는 명령, 상태 조회)&#8288;은 형식을 알 수 없었습니다. 업체가 형식을 변경해도 우리 쪽에서는 알 수 없습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>같은 방법을 선택하되, 캡처 원본&nbsp;· 조건&nbsp;· 알아낸 필드 표를 더 일찍 문서로 남기려고 합니다. 알아낸 형식이 코드에만 있으면, 형식이 바뀔 때 처음부터 다시 캡처해야 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 공통 입력 모델과 제조사 유형별 명령 생성 함수로 분리한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>단지를 늘릴수록 형식이 유형별로 늘었지만, 연결&nbsp;· 타임아웃&nbsp;· 이력 저장 같은 호출 흐름은 모든 형식이 같았습니다. 새 단지도 계속 연동할 예정이었습니다.</dd>
+      <dt class="key">선택</dt><dd>명령에 필요한 정보를 공통 입력 모델로 고정하고, 유형마다 명령 생성 함수와 응답 읽기 방식을 하나씩 두었습니다. 단지&nbsp;· 엘리베이터는 유형과 필드 값을 데이터로 등록했습니다.</dd>
+      <dt class="key">근거</dt><dd>형식은 5가지 유형으로 달랐지만 들어가는 정보는 호기&nbsp;· 위치&nbsp;· 층&nbsp;· 방향으로 같았습니다. 이미 알아낸 유형의 신규 단지는 데이터 등록만으로 연동할 수 있어서, 단지 하나를 연동하는 기간이 1주 정도에서 1~2일로 줄었습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>단지마다 명령을 따로 코딩</strong>&nbsp;— 같은 형식의 단지가 늘 때마다 코드가 복사되고, 단지를 추가할 때마다 배포해야 함</li>
+        <li><strong>형식을 데이터(필드 위치&nbsp;· 길이&nbsp;· 표현 방식)&#8288;로 기술하는 범용 생성기</strong>&nbsp;— 비트마스크나 “(엘리베이터 순번 − 1) × 상수 + 층” 같은 예외가 많아, 만드는 비용이 형식 5개를 직접 구현하는 것보다 컸음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>새 형식이 나오면 코드를 추가하고 배포해야 합니다. 형식마다 함수 안에서 바이트를 직접 조립하니, 형식별 단위 테스트가 없으면 실수를 잡기 어렵습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>구조는 그대로 두고, 형식마다 캡처한 실제 명령을 기대값으로 둔 단위 테스트를 추가하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 키=값 텍스트 형식 단지를 한 형식으로 묶던 중, 두 단지의 방향 값 표기가 다름</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>단지마다 다른 엘리베이터 명령 형식을 공통 입력에서 만들도록 정리하고 있었습니다. 키=값 텍스트 형식(B)&#8288;을 사용하는 두 단지는 길이 헤더&nbsp;· 키 이름&nbsp;· 필드 순서가 같아 한 형식으로 묶으려 했습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>한 단지의 캡처에서는 방향 값이 대문자, 다른 단지에서는 소문자였습니다. 하나로 묶어 대문자로 전송했다면 한 단지에는 기존 시스템과 다른 바이트가 전송됐을 것입니다. 상대 서버가 대소문자를 구분하는지 알 수 없어서, 기존 명령과 다른 바이트를 전송하는 것 자체를 위험으로 판단했습니다.</dd>
+      <dt class="key">원인</dt><dd>두 단지의 캡처를 비교해 보니 방향 값 표기 말고는 구조가 같았습니다. 두 단지는 앞단 연동 업체는 같고 엘리베이터 제조사가 달랐습니다. “키 이름과 순서가 같으면 같은 형식”이라는 가정이 틀렸습니다.</dd>
+      <dt class="key">해결</dt><dd>명령 생성 함수는 하나로 두고, 방향 값 표기만 제조사 유형에 따라 다르게 넣도록 분리했습니다. 유형별로 생성한 명령을 각 단지의 캡처와 대조해 기존 명령과 같은 바이트인지 확인했습니다. 당시에는 이 대조를 눈으로 했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>문서가 없을 때 가장 정확한 명세는 실제로 동작하는 시스템이 전송하는 바이트입니다.</summary><p>업체 문서 없이도 기존 시스템의 명령을 캡처해 비교해 보니 필드와 값 표현을 알아낼 수 있었습니다. 대신 캡처에 없는 기능은 알 수 없다는 한계도 분명해서, 무엇을 알고 무엇을 모르는지를 구분해 두는 습관이 생겼습니다.</p></details>
+    <details><summary>한&nbsp;번에 한 조건만 다른 명령끼리 비교해야 필드를 빨리 찾을 수 있습니다.</summary><p>명령 여러 개를 한꺼번에 보면 어느 바이트가 무엇인지 알 수 없었지만, 층만 다른 명령&nbsp;· 호기만 다른 명령을 짝지어 보니 필드 위치를 바로 찾을 수 있었습니다. 짝을 고르려면 각 명령이 어떤 조건에서 전송됐는지 알아야 해서, 캡처마다 조건을 함께 적어 두었습니다.</p></details>
+    <details><summary>같은 메시지 안에서도 필드마다 표현이 다를 수 있습니다.</summary><p>이진 정수 리틀 엔디안 필드 바로 옆에 층이 숫자 문자로 들어 있는 형식, 같은 형식인데 단지마다 대소문자가 다른 경우를 겪고 나서, “이 형식은 이렇다”고 일반화하기 전에 필드 하나하나를 캡처로 확인하게 됐습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://docs.oracle.com/javase/8/docs/api/java/nio/ByteBuffer.html#order--">Java SE 8&nbsp;— ByteBuffer.order()</a>&nbsp;— 새로 만든 바이트 버퍼의 기본 바이트 순서가 빅 엔디안</li>
+    <li><a href="https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html">Netty API&nbsp;— ByteBuf</a>&nbsp;— <code>writeShort</code>와 리틀 엔디안용 <code>writeShortLE</code></li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html"><span class="t">BLE 스마트 출입&nbsp;— Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기</span><span class="meta">네트워크&nbsp;· IoT&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.03&nbsp;– 2021.04&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Netty, TCP, Kotlin 외 1개</span></a></li>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html"><span class="t">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기&nbsp;— upsert 대입 순서와 분산 락 행 재사용</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin</span></a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html"><span class="t">미니게임 보상 지급 설계&nbsp;— 서버 발급 게임과 잠금 행으로 재전송&nbsp;· 동시 요청에도 한&nbsp;번만 지급</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=network">네트워크&nbsp;· IoT 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html"><span class="dir">← 이전 글</span><strong>BLE 스마트 출입</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

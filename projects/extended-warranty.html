@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>중고차 연장 보증 서비스 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="정비 이력 수신, 보증 가입 판정, 제휴상사별 월 정산, 고장 접수와 보상 처리 업체 연동까지 중고차 연장 보증 서비스의 백엔드를 혼자 만든 프로젝트입니다.">
+<meta property="og:title" content="중고차 연장 보증 서비스 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="정비 이력 수신, 보증 가입 판정, 제휴상사별 월 정산, 고장 접수와 보상 처리 업체 연동까지 중고차 연장 보증 서비스의 백엔드를 혼자 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">중고차 연장 보증 서비스</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">분산 시스템</p>
+    <h1>중고차 연장 보증 서비스<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>정비 이력 수신부터 보증 가입&nbsp;· 월 정산&nbsp;· 고장 접수까지</span></h1>
+    <p class="lead">외부 연동 대상이 많은 중고차 연장 보증 서비스의 백엔드를 혼자 만들었습니다. 경로별 채널 인증, 차량번호를 바탕으로 한 가입 가능 여부 판정, 제휴상사별로 나눈 월 정산으로 보증 가입부터 정산&nbsp;· 고장 접수까지의 흐름을 만들었습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2025.06&nbsp;– 2025.12</dd></div>
+      <div><dt>역할</dt><dd>혼자 개발&nbsp;— 백엔드 모듈 전체</dd></div>
+      <div><dt>기술</dt><dd>Java&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· QueryDSL&nbsp;· MySQL&nbsp;· JWT</dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>연장 보증은 제휴 매매상사가 중고차를 판매할 때 가입시키는 보증 상품으로, 정해진 기간&nbsp;· 주행거리 안에서 고장이 나면 수리비를 보상합니다. 처음에는 정비 업체가 보내는 정비 이력을 받아 저장하는 작은 연동으로 시작했고, 이후 보증 가입&nbsp;· 월 정산&nbsp;· 고장 접수까지 보증 서비스 전체로 확장됐습니다.</p>
+      <p>백엔드는 제가 혼자 개발했고, 기존 백엔드 레포지토리에 멀티 모듈 형태로 만들었습니다. 정비 업체&nbsp;· 보험사&nbsp;· 보상 처리 업체와 하는 회의에는 직접 참석했습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-flow">
+      <h2 id="p-flow">업무 진행</h2>
+      <ul>
+        <li>늘어난 기능은 보상 처리 업체 연동까지 모두 애플리케이션 하나로 묶었습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>보증 서비스와 주고받는 외부 상대마다 인증 방식과 호출 방향이 다름</h3>
+        <dl>
+          <dt>원인</dt><dd>정비 업체, 차량 소유자가 사용하는 차량 관리 앱, 보상 처리 업체(TPA, 고장 접수를 심사하고 보상금을 지급하는 외부 업체), 공공 자동차 정보, 새 백엔드의 딜러 화면, 어드민이 보증 서비스와 주고받는 상대였고, 상대마다 인증 방식과 호출 방향이 달랐습니다.</dd>
+          <dt>해결</dt><dd>제가 요청 경로의 앞부분으로 어느 상대가 호출했는지(채널) 정하고, 상대마다 인증 정보를 따로 두어 경로와 채널이 맞지 않으면 요청을 거부하도록 했습니다.</dd>
+          <dt>결과</dt><dd>제휴상사 사용자는 아이디&nbsp;· 비밀번호로 토큰 발급 API에서 JWT를 발급받아 보증 신청 API를 호출하고, 만료된 토큰은 스케줄러가 정리합니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>차량번호만으로 가입할 수 있는 보증 상품을 정해야 함</h3>
+        <dl>
+          <dt>원인</dt><dd>가입 조건이 최초 등록 뒤 경과 기간&nbsp;· 주행거리&nbsp;· 적재량(화물차 제외 기준)&nbsp;· 제외 제조사와 모델&nbsp;· 제조사 보증의 남은 기간에 걸쳐 있었고, 이 정보는 공공 자동차 정보와 사내 차량 서비스에 나뉘어 있었습니다.</dd>
+          <dt>해결</dt><dd>제가 차량번호로 공공 자동차 정보에서 제조사&nbsp;· 모델&nbsp;· 최초 등록일을 확인하고, 차량 서비스의 제조사 보증 정보와 함께 보증 조건에 비교해 가입할 수 있는 상품을 선택하도록 했습니다. 조건 수치는 코드에 넣지 않고 어드민에서 관리하는 데이터로 두었습니다.</dd>
+          <dt>결과</dt><dd>제휴상사는 차량번호를 넣으면 조건에 맞는 상품만 보고 그중에서 선택해 신청합니다. 조건 수치가 바뀌어도 배포 없이 어드민에서 수정할 수 있습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>한 제휴상사의 정산 오류가 월 정산 전체를 롤백시킬 수 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>매월 1일 지난달 가입건을 제휴상사별로 묶어 납부 데이터를 만들고, 가입건을 미납 상태로 변경하고, 납부 기간을 메신저 알림으로 안내합니다. 이 작업을 트랜잭션 하나로 묶으면 한 상사에서 발생한 오류로 모든 상사의 정산이 롤백됩니다.</dd>
+          <dt>해결</dt><dd>제가 정산 스케줄러를 구현하면서 제휴상사마다 새 트랜잭션(Spring의 REQUIRES_NEW)&#8288;으로 처리하고, 오류가 발생한 상사는 로그를 남긴 뒤 다음 상사로 넘어가도록 했습니다.</dd>
+          <dt>결과</dt><dd>한 상사에서 오류가 발생해도 롤백 범위는 그 상사 하나이고, 나머지 상사의 납부 데이터와 안내는 그대로 생성됩니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>고장 접수를 받으면 가입 취소 여부&nbsp;· 보증 기간&nbsp;· 같은 차량의 진행 중 접수를 확인해 보상 처리 업체로 넘기고, 업체가 알려 오는 상태를 저장해 차량 관리 앱에 알림을 보내도록 했습니다. 앱 알림 호출이 실패한 건은 어드민에서 재처리할 수 있게 했습니다.</li>
+        <li>정비 업체의 정비 이력 수신&nbsp;· 취소와 정비 완료 알림을 구현했습니다.</li>
+        <li>가입 목록&nbsp;· 취소, 납부 내역과 납입증명서 출력을 구현했습니다. 어드민에서 제휴상사 계정을 생성하거나 수정하면 보상 처리 업체에도 상사 정보를 전송하도록 했습니다.</li>
+        <li>제휴상사&nbsp;· 정산&nbsp;· 고장 접수를 관리하는 어드민 API(QueryDSL로 목록&nbsp;· 검색 조회)&#8288;와 엑셀 다운로드를 구현했습니다. 월 정산에 실패한 상사의 정산도 어드민에서 재처리할 수 있게 했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-learned">
+      <h2 id="p-learned">배운 점</h2>
+      <ul>
+        <li>커밋에 제목만 남겨, 설계 이유를 나중에 다시 찾기 어려웠습니다. 지금은 원인과 선택, 검증 결과를 커밋 본문에 적습니다.</li>
+      </ul>
+    </section>
+
+<!-- build:project-posts -->
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="exception-analysis-workflow.html"><span class="dir">← 이전 프로젝트</span><strong>예외 분석 워크플로</strong></a>
+      <a class="next" href="notification-server.html"><span class="dir">다음 프로젝트 →</span><strong>알림 서버 리팩토링</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>레거시 서버 구조 개선 및 리팩토링 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="기존 웹 서버와 새 백엔드를 서비스별로 나누면서 회원 · 운영 콘텐츠 서비스, Outbox · Redis Streams 메시징, 다시 실행해도 결과가 같은 데이터 이관을 맡은 프로젝트입니다.">
+<meta property="og:title" content="레거시 서버 구조 개선 및 리팩토링 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="기존 웹 서버와 새 백엔드를 서비스별로 나누면서 회원 · 운영 콘텐츠 서비스, Outbox · Redis Streams 메시징, 다시 실행해도 결과가 같은 데이터 이관을 맡은 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">레거시 서버 구조 개선 및 리팩토링</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">분산 시스템</p>
+    <h1>레거시 서버 구조 개선 및 리팩토링<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>회원 서비스 구축, Outbox&nbsp;· Redis Streams 메시징, 재실행 가능한 데이터 이관</span></h1>
+    <p class="lead">기존 웹 서버와 새 백엔드를 5개 서비스로 나누자 DB가 분리되어 데이터를 주고받을 방법이 필요했습니다. 데이터 전달 방식은 제가 먼저 문서로 정했고, 운영 인력과 비용을 따져 Kafka 대신 이미 사용하던 Redis Streams를 선택했습니다. 회원&nbsp;· 운영 콘텐츠 서비스를 만들고 Outbox&nbsp;· Redis Streams 메시징과 다시 실행해도 결과가 같은 데이터 이관을 맡았습니다. 두 DB를 묶던 분산 트랜잭션(XA)&#8288;도 제거해 단일 DB 트랜잭션으로 전환했습니다. 구조를 바꾼 뒤 API 응답 시간은 평균 0.8~1.5초에서 100ms 이내로 줄었습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2026.01&nbsp;– 2026.05</dd></div>
+      <div><dt>역할</dt><dd>주도&nbsp;— 회원 서비스 거의 전부와 운영 콘텐츠 서비스 개발, 팀 공통 메시징 모듈, 공개 API 구분 방식 변경, 이관 앱과 회원&nbsp;· 딜러&nbsp;· 어드민&nbsp;· 코드 데이터 이관, 기존 외부 연동 코드 정리, 새 백엔드 때 도입한 XA 제거, 사용자 행동 수집 서비스 기능 코드&nbsp;(백엔드&nbsp;3명)</dd></div>
+      <div><dt>기술</dt><dd>Java&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· <span class="nw">Redis Streams</span>&nbsp;· Redisson&nbsp;· MySQL&nbsp;· <span class="nw">Transactional Outbox</span>&nbsp;· <span class="nw">Atomikos JTA</span></dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p><a href="exception-analysis-workflow.html">n8n 예외 알림</a>을 운영하며 예외를 모아 보니, 장애를 일으키는 코드 말고도 성능을 떨어뜨리는 코드가 많았습니다. 로드밸런서 접근 로그에서 URI별 평균&nbsp;· 최대 처리 시간과 호출 횟수를 추출해 호출이 많고 느린 API부터 일부 개선한 뒤, 개선 결과와 지금 구조의 위험을 정리해 팀에 공유했습니다. 이 자료를 바탕으로 팀은 기존 서버의 구조를 서비스별로 나누는 리팩토링을 하기로 했습니다.</p>
+      <p>중고차 거래 서비스에는 처음부터 있던 기존 웹 서버와 2024년부터 만든 새 백엔드가 있었습니다. 2026년 상반기에 이 둘을 회원&nbsp;· 운영 콘텐츠(공지&nbsp;· 코드처럼 운영자가 관리하는 데이터)&nbsp;· 차량&nbsp;· 외부 연동&nbsp;· 검색 5개 서비스로 나누는 작업(서비스별로 나눈 백엔드)&#8288;을 백엔드&nbsp;3명과 인프라&nbsp;1명이 진행했습니다. 새 서비스의 변경을 기존 웹 서버 DB에 반영하는 동기화 서비스와 행동 수집 서비스도 추가됐습니다. 서비스마다 DB가 분리되어서, 기존 데이터도 새 DB로 이관해야 했습니다.</p>
+      <p>저는 회원&nbsp;· 운영 콘텐츠 서비스 개발과 서비스 간 메시징, 이관 앱과 회원&nbsp;· 딜러&nbsp;· 어드민&nbsp;· 코드 데이터 이관, 기존 서버에 흩어져 있던 외부 연동 코드를 새 구조에 맞게 정리하는 일을 맡았고, 행동 수집 서비스의 기능 코드도 작성했습니다. 동기화 서비스는 시작까지만 제가 맡았고, 차량&nbsp;· 검색 서비스 개발은 맡지 않았습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-flow">
+      <h2 id="p-flow">업무 진행</h2>
+      <ul>
+        <li>개편 과제 문서가 화면 범위만 다뤄, 회원 서비스 구조와 서비스 간 데이터 전달 방식은 제가 먼저 문서로 정해 팀에 공유했습니다. 전달 수단은 운영 인력과 비용을 따져 Kafka 대신 이미 사용하던 Redis Streams를 선택했습니다.</li>
+        <li>기존 웹 서버와 새 백엔드에 흩어진 가입&nbsp;· 로그인&nbsp;· 토큰&nbsp;· 딜러 승인&nbsp;· 탈퇴 로직을 회원 서비스 하나로 모았습니다.</li>
+        <li>기존 서버에 섞여 있던 공지&nbsp;· 코드 같은 운영 콘텐츠 관리 기능은 분리 기준을 정해 운영 콘텐츠 서비스로 옮기고, 주요 기능을 구현했습니다.</li>
+        <li>메시징 구조는 발행&nbsp;· 구독&nbsp;· 재처리&nbsp;· 실패 보관을 묶은 공통 모듈로 만들어 팀이 서비스마다 가져다 사용하게 했고, 다른 서비스가 적용할 때 참고할 안내 문서를 작성했습니다. 차량 서비스의 구독 쪽은 직접 구현했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>DB를 분리하자 회원 정보와 코드가 다른 서비스로 전달되지 않음</h3>
+        <dl>
+          <dt>원인</dt><dd>한 서비스가 변경한 회원 정보나 매매단지(딜러들이 모인 중고차 단지) 코드를 다른 서비스도 자체 DB에 저장하고 있어야 했는데, 이를 전달할 방법이 없었습니다. 업무 데이터를 저장한 뒤 메시지를 따로 보내면, 저장은 됐는데 메시지가 빠질 수 있습니다.</dd>
+          <dt>해결</dt><dd>제가 Transactional Outbox(업무 데이터와 보낼 메시지를 같은 트랜잭션에 저장해 두고 따로 보내는 방식)&#8288;와 Redis Streams로 회원&nbsp;· 운영 콘텐츠 서비스의 발행&nbsp;· 구독 쪽을 구현했습니다. 업무 데이터와 Outbox 행을 같은 트랜잭션에 저장하고, 스케줄러가 분산락을 잡고 Redis Stream으로 보냅니다. 구독 쪽은 메시지를 받자마자 이력 테이블에 저장하고 ACK 한 뒤 별도 스케줄러가 처리하고, 최소 1회 전달 방식이라 생기는 중복은 이벤트 ID 유니크 제약으로 막았습니다.</dd>
+          <dt>결과</dt><dd>저장과 발행 사이에 메시지가 누락되지 않고, 같은 메시지가 두&nbsp;번 와도 한&nbsp;번만 저장됩니다. 파싱할 수 없는 메시지가 로그 없이 사라질 수 있던 문제도 수정했습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>서비스를 분리한 뒤에도 단일 DB 저장까지 분산 트랜잭션(XA)&#8288; 관리자를 거침</h3>
+        <dl>
+          <dt>원인</dt><dd>새 백엔드를 시작할 때 회원 테이블이 기존 웹 서버의 DB에 있었고, 가입&nbsp;· 수정&nbsp;· 탈퇴 때 DB 2곳에 함께 저장해야 했습니다. 그래서 제가 두 DB 쓰기를 XA(여러 DB의 쓰기를 한 트랜잭션으로 묶는 방식)&#8288;로 묶고, 모든 데이터소스를 Atomikos JTA(분산 트랜잭션을 관리하는 라이브러리) 아래에 두었습니다. 그래서 단일 DB 작업도 분산 트랜잭션 관리자를 거쳤고, 재연결 설정도 데이터소스마다 따로 추가해야 했습니다.</dd>
+          <dt>해결</dt><dd>서비스가 분리되자 제가 기존 DB 의존부터 제거했습니다. 기존 회원 테이블에 함께 저장하던 코드를 삭제하고, 코드 테이블은 새 DB로, 시세&nbsp;· 옵션 조회는 차량 서비스로, 외부 기관 조회는 외부 연동 서비스 API로 이관했습니다. 데이터소스가 새 DB 하나만 남은 뒤 Atomikos 의존성과 XA 설정을 삭제했습니다.</dd>
+          <dt>결과</dt><dd>새 백엔드에서 기존 DB로 연결하는 부분이 사라지고, Spring Boot 기본 데이터소스와 JPA 설정만 남아 모든 작업이 단일 DB 트랜잭션으로 처리됩니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>여러 번 반복해야 하는 데이터 이관이 1건만 실패해도 재실행하기 어려움</h3>
+        <dl>
+          <dt>원인</dt><dd>같은 이관을 여러 DB에서 여러 번 실행해야 했고, 이미 일부가 이관된 대상에 다시 실행하는 경우도 있었습니다.</dd>
+          <dt>해결</dt><dd>제가 이관 앱을 처음 구현하고 회원&nbsp;· 딜러&nbsp;· 어드민&nbsp;· 코드 데이터를 이관했습니다. 레코드별로 처리해서 대상에 같은 기본 키가 있으면 건너뛰고, 실패한 키는 파일로 남겨 그 건만 다시 이관합니다. 테스트용 데이터에서는 개인정보를 익명값으로 변환하되, 두 DB의 같은 회원에는 같은 값을 넣었습니다.</dd>
+          <dt>결과</dt><dd>다시 실행해도 데이터가 중복되지 않고, 실패한 건만 선택해 다시 이관할 수 있게 됐습니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>회원 서비스를 처음부터 거의 전부 개발했습니다(가입&nbsp;· 로그인&nbsp;· 토큰, 휴대폰 인증, 소셜 로그인, 마이페이지&nbsp;· 어드민 API).</li>
+        <li>모든 API의 응답 형식과 오류 코드, 전역 예외 처리를 한&nbsp;가지로 정했습니다.</li>
+        <li>구조를 바꿔 운영에 반영한 뒤 API 응답 시간이 평균 0.8~1.5초(느린 것은 5초 이상)&#8288;에서 100ms 이내로 줄었습니다. 서브쿼리와 불필요한 조인 때문에 10초 넘게 걸리던 목록 조회는 서브쿼리를 없애고 조인을 정리해 3초 안팎으로 줄인 뒤, 캐시를 더해 응답을 1초 안으로 줄였습니다.</li>
+        <li>회원 탈퇴는 팀 회의에서 정한 단계(요청 즉시 표시&nbsp;→ 유예 뒤 분리 보관&nbsp;→ 보관 기간 뒤 삭제)&#8288;에 맞춰 이벤트 발행과 배치를 구현했습니다. 보관 기간은 전자상거래 거래 기록 보존 기간에 맞췄습니다.</li>
+        <li>공개 API인지를 경로 목록 대신 컨트롤러의 권한 애너테이션으로 판정하도록 인증 구조를 변경해서 회원&nbsp;· 운영 콘텐츠&nbsp;· 차량&nbsp;· 검색 서비스에 적용했습니다.</li>
+        <li>Redis 데이터가 삭제되면 컨슈머 그룹(Consumer Group)&#8288;도 함께 사라져서 구독이 멈추던 문제를, 오류를 감지해 컨슈머 그룹을 다시 생성하는 복구 로직을 공통 모듈에 넣어 해결했습니다. 같은 모듈을 사용하는 서비스에는 모두 이 복구 기능이 함께 적용됐습니다. 정해진 횟수를 넘겨 실패한 메시지는 DLQ(실패한 메시지를 모아 두는 곳)&#8288;로 이동해 배치가 자동으로 재처리하고, 배치에서도 실패하면 Slack으로 알림을 보내 어드민에서 처리하도록 했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-decisions">
+      <h2 id="p-decisions">설계 결정</h2>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;1</span> 메시지 순서가 뒤바뀌는 경우는 버전 비교로 막음</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>첫 메시지 발행이 실패해 재시도되는 사이 두&nbsp;번째 메시지가 먼저 발행되면, 받는 쪽이 오래된 값으로 최신 값을 덮어쓸 수 있습니다. 딜러 정보는 테이블 3개에 나뉘어 있어 무엇을 버전으로 볼지도 정해야 했습니다.</dd>
+          <dt class="key">선택</dt><dd>제가 이 경우를 따로 분석해 방식을 정하고 구현했습니다. 이력 조회, 딜러 정보 묶음 전체의 버전 컬럼, 테이블 3개의 버전 합계를 비교한 뒤, 메시지(페이로드)&#8288;에 테이블 3개의 엔티티 버전을 각각 담았습니다. 버전은 flush 뒤 DB에서 다시 읽은 값을 사용합니다. 받는 쪽은 받은 버전이 저장된 버전보다 크지 않으면 건너뜁니다.</dd>
+          <dt class="key">근거</dt><dd>여러 테이블에 걸친 데이터를 버전 하나로 묶는 편이 더 깔끔하지만, 운영 중인 스키마를 변경해야 했습니다. 그래서 스키마를 변경하지 않는 방식을 선택했습니다.</dd>
+        </dl>
+      </details>
+    </section>
+
+    <section aria-labelledby="p-learned">
+      <h2 id="p-learned">배운 점</h2>
+      <ul>
+        <li>메시징과 인증 코드를 코드베이스마다 똑같이 넣어 두었더니 같은 수정을 코드베이스마다 반복해야 했습니다. 이 구조는 하나로 다시 모은 백엔드로 이관하면서 다시 정리했습니다.</li>
+      </ul>
+    </section>
+
+
+<!-- build:project-posts -->
+    <section aria-labelledby="p-posts">
+      <h2 id="p-posts">관련 글</h2>
+      <ul class="post-list">
+        <li><a href="../blog/트랜잭셔널-아웃박스와-Redis-Streams.html"><span class="t">서비스 간 이벤트 전달&nbsp;— Transactional Outbox, Redis Streams, Inbox/DLQ 설계와 운영 중 문제 해결</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.01&nbsp;– 2026.04</span></a></li>
+        <li><a href="../blog/대량-데이터-이관과-스키마-동기화.html"><span class="t">대량 데이터 이관과 스키마 동기화&nbsp;— 재실행 가능한 JDBC 배치 이관과 전제조건 확인 SQL</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.02&nbsp;– 2026.05</span></a></li>
+        <li><a href="../blog/모놀리스에서-MSA-그리고-모듈러-모놀리스.html"><span class="t">레거시 모놀리스 분리와 재통합&nbsp;— XA 제거, 서비스 분리, 모듈러 모놀리스 전환</span><span class="meta">아키텍처&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.01&nbsp;– 2026.09</span></a></li>
+      </ul>
+    </section>
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="backend-rebuild.html"><span class="dir">← 이전 프로젝트</span><strong>백엔드 재구축</strong></a>
+      <a class="next" href="exception-analysis-workflow.html"><span class="dir">다음 프로젝트 →</span><strong>예외 분석 워크플로</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

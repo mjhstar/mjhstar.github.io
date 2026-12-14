@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>아파트 IoT 플랫폼 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="클라우드와 단지별 서버가 함께 동작하는 아파트 IoT 플랫폼에서 쓰기 요청을 단지별 토픽으로 나눠 한 단지 장애가 다른 단지로 번지지 않게 하고, BLE 출입 TCP 서버와 제조사마다 다른 장비 연동을 만든 프로젝트입니다.">
+<meta property="og:title" content="아파트 IoT 플랫폼 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="클라우드와 단지별 서버가 함께 동작하는 아파트 IoT 플랫폼에서 쓰기 요청을 단지별 토픽으로 나눠 한 단지 장애가 다른 단지로 번지지 않게 하고, BLE 출입 TCP 서버와 제조사마다 다른 장비 연동을 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">아파트 IoT 플랫폼</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">분산 시스템</p>
+    <h1>아파트 IoT 플랫폼<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>쓰기 요청을 단지별 토픽으로 나눠 장애 격리, BLE 출입 엘리베이터 호출, 제조사별 장비 연동 방식 통합</span></h1>
+    <p class="lead">아파트 IoT 플랫폼 팀에서 4가지 작업을 맡았습니다. 한 단지 장애가 모든 단지로 번지던 통신 구조는 쓰기 요청을 단지별 메시지 토픽으로 나누는 전체 아키텍처 리디자인을 주도했고, BLE 출입 정보로 엘리베이터를 호출하는 백엔드는 혼자 만들었습니다. 단지마다 다른 엘리베이터 명령 형식을 하나로 묶어 새 단지 연동 기간을 1주 정도에서 1~2일로 줄였습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>에이치티비욘드</dd></div>
+      <div><dt>작업 기간</dt><dd>2021.03&nbsp;– 2022.08</dd></div>
+      <div><dt>역할</dt><dd>주도&nbsp;— 통신 구조 전체 아키텍처 리디자인 주도, BLE 출입 백엔드 전담, 골프 연습장 장비 통합 설계, 방문 차량 주차 업체 연동 API&nbsp;(팀 2~3명)</dd></div>
+      <div><dt>기술</dt><dd>Kotlin&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· ActiveMQ&nbsp;· <span class="nw">Apache Camel</span>&nbsp;· Netty</dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>아파트 단지의 출입&nbsp;· 주차&nbsp;· 커뮤니티 시설을 관리하는 IoT 플랫폼입니다. 클라우드 서버 하나가 단지마다 있는 온프레미스 서버(이하 단지 서버)&#8288;와 통신하고, 단지 서버가 장비를 직접 제어합니다.</p>
+      <p>저는 팀(2~3명)&#8288;에서 4가지 작업을 맡았습니다. 통신 구조는 전체 아키텍처 리디자인을 주도했고, BLE 출입 엘리베이터 호출 백엔드는 혼자 만들었습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-flow">
+      <h2 id="p-flow">업무 진행</h2>
+      <ul>
+        <li>방문 차량 연동 API를 정하기 전에 외부 주차 업체를 인터뷰해 방문 차량 업무를 정리하고, 그 업무에 맞춰 API를 설계&nbsp;· 구현했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>한 단지의 장비 응답이 늦어지자 다른 단지까지 모두 멈춤</h3>
+        <dl>
+          <dt>원인</dt><dd>클라우드와 여러 단지 서버는 REST와 메시지를 섞어 통신했습니다. 클라우드가 단지 서버를 REST로 직접 호출할 때는 모든 단지 호출이 커넥션 풀 하나를 공유했습니다. 느린 단지로 가는 호출이 응답을 기다리며 풀을 채우자, 다른 단지 요청은 커넥션을 얻지 못했습니다.</dd>
+          <dt>해결</dt><dd>저는 시니어 개발자의 조언을 받으며 장비 연결부터 클라우드까지의 전체 아키텍처 리디자인을 주도했습니다. 쓰기 요청을 ActiveMQ 메시지로 전환하고, 단지 ID마다 토픽을 분리했습니다. 단지 서버마다 Apache Camel(메시지 경로를 코드로 정의하는 통합 프레임워크) 브리지를 두어, 연결이 복구되면 밀린 메시지를 이어서 전송합니다. 재연결이 한꺼번에 몰리지 않게 간격을 1&nbsp;·&nbsp;2&nbsp;·&nbsp;4&nbsp;·&nbsp;8초로 늘려 가게 했고, 처리에 실패한 메시지는 DLQ(실패한 메시지를 모아 두는 큐)&#8288;에 모았습니다.</dd>
+          <dt>결과</dt><dd>쓰기 요청은 단지별 토픽을 거치므로, 느린 단지가 다른 단지의 커넥션을 차지하지 않습니다. 구조를 변경한 뒤 한 단지의 네트워크가 끊긴 적이 있었는데, 단지 서버가 장비를 직접 제어해 그 단지의 인증과 장비는 그대로 동작했고 다른 단지는 영향을 받지 않았습니다. 복구 뒤 밀린 이력은 이어서 클라우드에 모두 전달됐습니다(결정&nbsp;2).</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>엘리베이터 호출이 몰리면 다른 업체의 엘리베이터 서버가 멈춤</h3>
+        <dl>
+          <dt>원인</dt><dd>입주민이 현관의 BLE(블루투스 저전력) 장치를 지나면 클라우드가 단지 방재실의 엘리베이터 서버에 TCP로 호출 명령을 보내 엘리베이터를 로비로 호출합니다. 요청은 하루 3~4만 건이었고 출퇴근 시간에 몰렸습니다. 일부 엘리베이터 서버는 사용한 연결을 정리하지 않아 호출이 몰리면 새 연결을 받지 못했고, 다른 업체 소유라서 설정은 변경할 수 없었습니다.</dd>
+          <dt>해결</dt><dd>앱 개발자&nbsp;1명과 함께했고, 이 기능의 백엔드는 제가 전담했습니다. Netty로 명령 하나마다 연결을 열고, 응답을 읽거나 타임아웃이 나면 바로 연결을 종료했습니다. 명령 하나로 끝나는 연결이라 SO_REUSEADDR와 SO_LINGER를 설정해 소켓을 빨리 정리했습니다. 실패하면 한&nbsp;번만 재전송하고, 그래도 실패하면 명령을 폐기하고 Slack으로 알림을 보냈습니다. 늦게 도착하는 엘리베이터는 의미가 없기 때문입니다.</dd>
+          <dt>결과</dt><dd>단지별 호출 이력으로 연결 문제가 해결된 것을 확인했고, 전체 요청 실패율은 1% 미만이었습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>문서 없는 엘리베이터 명령 형식이 단지마다 다름</h3>
+        <dl>
+          <dt>원인</dt><dd>단지마다 엘리베이터 제조사와 연동 업체의 조합이 달랐고, 명령 형식 문서는 받을 수 없었습니다.</dd>
+          <dt>해결</dt><dd>제가 기존 시스템이 보내던 명령을 Wireshark로 캡처해 호기&nbsp;· 층&nbsp;· 방향이 어디에 담기는지 분석하고, 5가지 형식을 유형별 명령 생성 인터페이스로 구현했습니다. 단지별 접속 주소와 호출 층은 코드가 아니라 데이터로 등록하게 했습니다.</dd>
+          <dt>결과</dt><dd>이미 분석한 형식을 사용하는 새 단지는 데이터 등록만으로 연동할 수 있어, 연동 기간이 1주 정도에서 1~2일로 줄었습니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>골프 연습장에 앱 예약을 추가하는 작업(팀&nbsp;3명, 2021.08&nbsp;– 2021.11과 2022.05&nbsp;– 2022.08 두 차례)&#8288;에서 장비 통합 구조 설계와 예약 확장을 맡았습니다. 연동 방식이 다른 제조사를 장비 제어 인터페이스 하나와 제조사별 구현으로 분리해서, 새 제조사는 구현만 추가하면 되도록 했습니다. 타석기는 제조사 A가 REST로 명령을 받고, 제조사 B는 업체 DB에 명령을 기록하면 업체 프로그램이 장비를 움직여서, 명령을 저장한 시점과 장비가 실제로 움직이는 시점 사이에 시간차가 있었습니다. 그래서 DB에 명령을 기록하는 장비는 2초 간격으로 5번 확인해, 10초 안에 동작하지 않으면 이상으로 보고 명령을 취소했습니다. 같은 타석&nbsp;· 시간의 동시 예약은 클라우드에서 예약을 만들 때 막아, 단지 서버로는 한 건만 전달되게 했습니다. 이렇게 해서 한 연습장에서 제조사가 다른 타석기를 함께 사용할 수 있게 됐습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-decisions">
+      <h2 id="p-decisions">설계 결정</h2>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;1</span> 장비 제어는 메시지로 옮기지 않고 REST로 남김</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>현관문 열기 같은 제어는 사용자가 버튼을 누르고 그 자리에서 결과를 기다립니다.</dd>
+          <dt class="key">선택</dt><dd>데이터 변경은 메시지로, 바로 응답해야 하는 장비 제어는 REST로 구분했습니다. 시니어 개발자의 조언을 받아 제가 정했습니다.</dd>
+          <dt class="key">근거</dt><dd>메시지로 보내면 장비가 움직였는지 바로 알려 줄 수 없고, 네트워크가 복구된 뒤 문이 늦게 열리면 오히려 위험할 수 있다고 판단했습니다.</dd>
+          <dt>감수한 것</dt><dd>통신 방식이 2가지라서 기능마다 어느 쪽인지 정해야 했습니다.</dd>
+        </dl>
+      </details>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;2</span> 브리지 재전달은 횟수 제한 없이, 처리 실패는 사람이 다시 보냄</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>브리지 실패의 주된 원인은 메시지 내용이 아니라 단지 네트워크였고, 끊김은 길게 이어질 수 있었습니다. 재처리를 자동화할 인력은 없었습니다.</dd>
+          <dt class="key">선택</dt><dd>브리지 재전달 횟수를 제한하지 않고, 서비스에서 처리하다 실패한 메시지는 이벤트 이력을 보고 개발자가 재전송했습니다. 결정&nbsp;1처럼 시니어 개발자의 조언을 받아 제가 정했습니다.</dd>
+          <dt class="key">근거</dt><dd>몇 번 실패한 메시지를 DLQ(실패한 메시지를 모아 두는 큐)&#8288;로 옮기면 네트워크가 복구되어도 직접 재처리해야 합니다. 횟수를 제한하지 않아 복구 뒤 밀린 메시지는 자동으로 전달됐습니다.</dd>
+          <dt>감수한 것</dt><dd>내용이 잘못된 메시지는 계속 실패하면서 같은 단지의 뒤 메시지를 막을 수 있습니다.</dd>
+        </dl>
+      </details>
+    </section>
+
+    <section aria-labelledby="p-learned">
+      <h2 id="p-learned">배운 점</h2>
+      <ul>
+        <li>한 단지의 오류가 다른 단지까지 멈춘 장애를 겪은 뒤로, 서버 여러 곳을 잇는 구조를 설계할 때는 한&nbsp;곳이 응답하지 않을 때 어디까지 영향이 퍼지는지부터 그려 봅니다.</li>
+        <li>DLQ 재처리는 사람이 맡았습니다. 지금 다시 한다면 재발행 도구를 처음부터 함께 만들려고 합니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-limits">
+      <h2 id="p-limits">한계와 남은 일</h2>
+      <ul>
+        <li>장비 제어 REST 경로에는 짧은 타임아웃과 단지별 자원 분리를 적용하지 못해서, 응답이 늦은 단지가 이 경로에 계속 영향을 줄 수 있었습니다.</li>
+        <li>단지별 토픽에 메시지가 쌓여도 알림이 없어서, 미처리 메시지는 이벤트 이력을 직접 확인해야 했습니다.</li>
+      </ul>
+    </section>
+
+<!-- build:project-posts -->
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="cobrand-used-car.html"><span class="dir">← 이전 프로젝트</span><strong>내비게이션 앱 제휴 중고차</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

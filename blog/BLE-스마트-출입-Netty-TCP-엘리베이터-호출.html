@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLE 스마트 출입 — Netty TCP 엘리베이터 호출 · 기술 노트</title>
+<meta name="description" content="아파트 현관 BLE 출입과 함께 엘리베이터를 로비로 호출하는 백엔드를 Netty로 만들었습니다. 단지별 방화벽 주소 관리, 명령 하나에 연결 하나, 제조사별 응답 판정과 타임아웃, 재시도 정책을 정리했습니다.">
+<meta property="og:title" content="BLE 스마트 출입 — Netty TCP 엘리베이터 호출">
+<meta property="og:description" content="아파트 현관 BLE 출입과 함께 엘리베이터를 로비로 호출하는 백엔드를 Netty로 만들었습니다. 단지별 방화벽 주소 관리, 명령 하나에 연결 하나, 제조사별 응답 판정과 타임아웃, 재시도 정책을 정리했습니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li class="is-open"><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a><ul>
+      <li><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html" aria-current="page">BLE 스마트 출입</a></li>
+      <li><a href="문서-없는-엘리베이터-제어-프로토콜-해석.html">문서 없는 엘리베이터 제어 프로토콜 해석</a></li>
+    </ul></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=network">네트워크&nbsp;· IoT</a><span class="period"><span class="k">작업 기간</span> 2021.03&nbsp;– 2021.04</span><span class="ctx">아파트 IoT 플랫폼</span></p>
+  <h1>BLE 스마트 출입</h1>
+  <p class="post-sub">Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기</p>
+  <ul class="tags"><li>Netty</li><li>TCP</li><li>Kotlin</li><li>Spring Boot</li><li>IdleStateHandler</li><li>SO_LINGER</li><li>IoT</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 현관을 지나면 엘리베이터가 내려와 있게</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">아파트 공동현관을 BLE로 열면 그 동의 엘리베이터가 로비 층으로 호출되는 기능을 개발하며 겪은 문제와 해결 과정을 정리했습니다. 앱이 전송한 BLE 디바이스 ID로 사용자와 현관을 특정하고, 단지 방재실의 엘리베이터 서버에 Netty로 TCP 명령을 전송하는 구조입니다. 이 글에서는 단지별 방화벽 주소 관리, 명령 하나에 연결 하나를 사용하는 연결 방식, 제조사마다 다른 응답 판정과 타임아웃, 재시도 정책을 다루고, 이후 수정한 부분도 함께 적었습니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li class="is-open"><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a><ul>
+      <li><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html" aria-current="page">BLE 스마트 출입</a></li>
+      <li><a href="문서-없는-엘리베이터-제어-프로토콜-해석.html">문서 없는 엘리베이터 제어 프로토콜 해석</a></li>
+    </ul></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 현관을 지나면 엘리베이터가 내려와 있게<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>제가 일한 IoT 플랫폼은 아파트 단지의 출입&nbsp;· 주차&nbsp;· 커뮤니티 시설을 관리했습니다. 클라우드에 공통 서비스가 있고, 단지마다 온프레미스 서버가 따로 있는 구조였습니다. 이 플랫폼에 “BLE 스마트 출입” 기능을 새로 추가하게 됐고, 저는 앱 개발자 한&nbsp;명과 둘이서 백엔드 설계와 구현을 전담했습니다.</p>
+  <p>기능은 단순했습니다. 입주민이 휴대폰을 들고 공동현관에 다가가면 현관에 붙은 BLE 디바이스의 신호를 앱이 받습니다. 앱은 그 디바이스 ID를 클라우드로 전송하고, 서버는 사용자의 동&nbsp;· 호와 디바이스가 설치된 현관을 확인한 뒤 그 현관의 엘리베이터를 로비 층으로 호출합니다. 현관문을 열고 들어가면 엘리베이터가 이미 내려와 있게 하는 것이 목표였습니다.</p>
+  <p>어려운 부분은 엘리베이터 쪽이었습니다.</p>
+  <ul>
+    <li>엘리베이터를 움직이는 서버는 단지 방재실에 있고, 엘리베이터 업체 소유라 우리가 설정을 바꾸거나 소프트웨어를 설치할 수 없었습니다.</li>
+    <li>그래서 그 서버 앞에 방화벽을 두고, 클라우드는 방화벽의 IP와 포트로만 접속했습니다. 단지마다 주소가 다릅니다.</li>
+    <li>단지마다 엘리베이터 제조사와 명령 형식이 달랐고, 명령 형식 문서는 받을 수 없었습니다. 명령 형식은 패킷을 캡처해 직접 알아냈고, 그 과정은 <a href="문서-없는-엘리베이터-제어-프로토콜-해석.html">문서 없는 엘리베이터 제어 프로토콜 해석</a>에 따로 적었습니다.</li>
+    <li>요청은 하루 3~4만 건이었고 출퇴근 시간대에 몰렸습니다. 몰릴 때는 수백 건이 동시에 들어왔습니다.</li>
+  </ul>
+  <p>아래 그림은 요청 하나가 지나가는 경로입니다.</p>
+  <div class="diagram"><pre tabindex="0" class="art">
+[앱] ──BLE 신호 수신── [현관 BLE 디바이스]
+ │
+ │ ① 디바이스 ID + 사용자 정보 (HTTP API)
+ ▼
+[클라우드 출입 서비스]
+ │
+ │ ② 엘리베이터 호출 요청 (HTTP)
+ ▼
+[클라우드 엘리베이터 호출 서비스]
+ │
+ │ ③ 단지 설정에서 방화벽 주소 · 연동 유형 읽기
+ │
+ ├─ TCP 직접 연동 단지
+ │    ④ Netty로 방화벽 IP:포트에 TCP 연결
+ │    → 호출 명령 바이트 전송
+ │
+ └─ 단지 서버 경유 단지
+      ④' 단지 서버 에이전트 HTTP API 호출
+      → 에이전트가 같은 방식으로 TCP 전송
+
+두 경로 모두
+ ▼
+[단지 방화벽] → [방재실 엘리베이터 서버] → 엘리베이터가 로비 층으로 이동
+ │
+ ▼
+⑤ 응답(또는 무응답)으로 성공 · 실패 판정 → 호출 이력 저장
+</pre></div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>Netty의 기본 구성</h3>
+  <p>Netty는 Java NIO 위에서 동작하는 비동기 네트워크 프레임워크입니다. 이 글에 나오는 구성 요소는 5가지입니다.</p>
+  <ol>
+    <li><strong>채널(Channel)</strong>&nbsp;— 연결 하나를 나타냅니다. TCP 소켓 하나가 채널 하나입니다.</li>
+    <li><strong>이벤트 루프&nbsp;· 이벤트 루프 그룹</strong>&nbsp;— 이벤트 루프는 스레드 하나가 여러 채널의 입출력 이벤트를 차례로 처리하는 반복문이고, 이벤트 루프 그룹은 그 묶음입니다. 그래서 연결마다 스레드를 두지 않고도 적은 스레드로 많은 연결을 다룰 수 있습니다.</li>
+    <li><strong>파이프라인</strong>&nbsp;— 채널마다 붙는 핸들러 목록입니다. 읽은 데이터처럼 밖에서 들어온 이벤트는 앞쪽 핸들러부터 차례로 지나갑니다(Netty API&nbsp;— ChannelPipeline).</li>
+    <li><strong>핸들러</strong>&nbsp;— 파이프라인에 넣는 처리 단위입니다. 연결이 맺어졌을 때, 데이터를 읽었을 때, 읽기가 한 차례 끝났을 때, 예외가 났을 때 호출됩니다.</li>
+    <li><strong>부트스트랩</strong>&nbsp;— 채널을 만드는 설정 객체입니다. 접속하는 쪽과 접속을 받는 쪽이 사용하는 부트스트랩이 따로 있습니다.</li>
+  </ol>
+  <p>이 기능을 흔히 “Netty TCP 서버”라고 불렀지만, 엘리베이터 서버 입장에서 보면 우리 서비스는 접속하는 쪽입니다. 앱의 요청은 Spring Boot의 HTTP API로 받고, 그 안에서 접속하는 쪽 부트스트랩으로 방화벽 주소에 TCP 연결을 엽니다.</p>
+
+  <h3>TCP는 메시지가 아니라 바이트 스트림이다</h3>
+  <p>TCP는 상대가 전송한 바이트를 순서대로 전달할 뿐, “여기까지가 메시지 하나”라는 경계를 보장하지 않습니다. 상대가 한&nbsp;번에 전송한 20바이트가 12바이트와 8바이트로 나뉘어 읽힐 수도 있습니다. Netty 사용자 가이드도 이 문제를 따로 다루고, 바이트를 모아 완성된 메시지 단위로 넘기는 디코더를 파이프라인 앞에 두라고 안내합니다(Netty 4.x User Guide&nbsp;— Dealing with a Stream-&#8288;based Transport). 길이 필드가 있는 바이너리 형식이면 Netty에 있는 길이 기반 디코더를 사용할 수 있습니다. 이 디코더를 두지 않은 이유와 그로 인한 한계는 결정&nbsp;4에 있습니다.</p>
+
+  <h3>읽기 타임아웃&nbsp;— IdleStateHandler</h3>
+  <p><code>IdleStateHandler</code>는 지정한 시간 동안 읽기(또는 쓰기)&#8288;가 없으면 유휴 이벤트를 발생시킵니다. 읽기 유휴 시간을 지정하면 그 시간 동안 아무것도 읽지 못했을 때 읽기 유휴 이벤트가 오고, 이것을 받아 연결을 닫거나 실패로 처리할 수 있습니다(Netty API&nbsp;— IdleStateHandler). Netty에 있는 읽기 타임아웃 핸들러도 이 클래스를 상속해 구현한 것입니다. 저는 무응답을 단지마다 다르게 판정해야 해서, <code>IdleStateHandler</code>를 상속해 “무응답이면 무엇으로 기록할지”를 직접 정했습니다.</p>
+  <p>읽기 타임아웃과 별개로 연결 타임아웃이 있습니다. Netty는 연결 타임아웃을 따로 지정하지 않으면 기본값 30초를 사용합니다(Netty 소스&nbsp;— DefaultChannelConfig). 이 값은 결정&nbsp;4에서 다시 나옵니다.</p>
+
+  <h3>소켓을 닫을 때&nbsp;— SO_LINGER와 SO_REUSEADDR</h3>
+  <p>TCP 연결을 먼저 닫은 쪽에는 그 주소&nbsp;· 포트 조합이 일정 시간 <code>TIME_WAIT</code> 상태로 남습니다. 짧은 연결을 많이 생성하면 이 상태의 소켓이 쌓입니다. 이때 사용하는 소켓 옵션이 2가지 있습니다.</p>
+  <ul>
+    <li><strong>SO_LINGER</strong>&nbsp;— 소켓을 닫을 때 아직 전송하지 못한 데이터를 얼마나 기다릴지 정합니다. 0 이상이면 닫을 때 그 초만큼 기다리고, 음수면 이 옵션이 비활성화됩니다(Java SE 8&nbsp;— StandardSocketOptions.<wbr>SO_LINGER). 0으로 두면 기다리지 않고 바로 닫습니다. 대부분의 운영체제는 이때 정상 종료(FIN) 대신 리셋(RST)&#8288;으로 연결을 끊어 <code>TIME_WAIT</code>를 남기지 않는데, 이 동작은 운영체제 구현에 달려 있어 Java 문서에는 적혀 있지 않습니다.</li>
+    <li><strong>SO_REUSEADDR</strong>&nbsp;— 이전 연결이 <code>TIME_WAIT</code>에 있는 주소에도 다시 바인드할 수 있게 합니다(Java SE 8&nbsp;— StandardSocketOptions.<wbr>SO_REUSEADDR).</li>
+  </ul>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <p>클라우드 엘리베이터 호출 서비스는 Kotlin&nbsp;· Spring Boot&nbsp;· Netty로 개발했고, 단지&nbsp;· 엘리베이터 설정과 호출 이력은 MongoDB에 두었습니다. 아래는 요청 하나를 처리하는 순서입니다.</p>
+
+  <h3>1. 호출 대상 엘리베이터 선택하기</h3>
+  <p>앱에서 오는 정보는 단지, 사용자, 동&nbsp;· 호, BLE 디바이스 ID입니다. 엘리베이터 설정에는 “어느 BLE 디바이스 앞에서 호출하면 몇 층으로 호출할지”를 정한 매핑이 들어 있습니다. 같은 동이라도 지하 주차장 현관과 1층 현관은 호출할 층이 다르기 때문입니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 엘리베이터 호출 서비스: 요청에서 대상 엘리베이터와 연결 정보를 선택하는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">엘리베이터 호출(요청)
+</span><span class="ln" style="--i:2">  사용자 층 = 호수 ÷ 100 // 1203호 → 12층
+</span><span class="ln" style="--i:2">  후보 = 단지의 엘리베이터 목록 중
+</span><span class="ln" style="--i:6">      이 BLE 디바이스가 연결된 것
+</span><span class="ln" style="--i:6">      그리고 (관리 · 임시 세대가 아니면) 사용자 층에 서는 것
+</span><span class="ln" style="--i:2">  후보가 없으면 → 호출 대상 없음 오류
+</span><span class="ln">
+</span><span class="ln" style="--i:2">  연결 정보 = 단지 구역 설정에서 읽기
+</span><span class="ln" style="--i:6">      (방화벽 IP, 포트, 연동 유형)
+</span><span class="ln" style="--i:2">  셋 중 하나라도 없으면 → 설정 누락 오류
+</span><span class="ln">
+</span><span class="ln" style="--i:2">  연동 유형에 맞는 호출 방식 선택
+</span><span class="ln" style="--i:4">    단지 서버 경유 유형 → 단지 서버 에이전트 HTTP 호출
+</span><span class="ln" style="--i:4">    그 밖 → Netty TCP 직접 호출</span></code></pre>
+  <p>단지가 “전체 호출”로 설정돼 있으면 후보 엘리베이터를 모두 호출하고, 아니면 첫 번째 한&nbsp;대만 호출합니다. 한 현관에 엘리베이터가 두&nbsp;대 이상 있는 동에서 어느 쪽이든 먼저 오는 것을 타게 하려는 설정이었습니다. 전체 호출일 때는 엘리베이터마다 별도 스레드에서 연결을 열었습니다.</p>
+
+  <h3>2. 단지별 방화벽 주소를 데이터로 관리</h3>
+  <p>단지마다 다른 방화벽 IP&nbsp;· 포트와 엘리베이터 연동 유형은 코드나 설정 파일이 아니라 플랫폼의 단지 구역 설정 데이터에 넣었습니다. 플랫폼은 단지의 구역&nbsp;· 장비 정보를 문서로 관리하고 있었고, 거기에 태그를 붙일 수 있었습니다. 그 태그에 “엘리베이터 방화벽 주소&nbsp;· 포트&nbsp;· 유형”을 적어 두고 호출할 때마다 읽었습니다. 엘리베이터 쪽 설정(호기 번호, 동&nbsp;· 라인, BLE 디바이스별 호출 층)&#8288;은 엘리베이터 문서에 따로 두었습니다.</p>
+  <p>이렇게 분리한 덕분에 이미 분석해 둔 명령 형식을 사용하는 단지라면, 새 단지를 연동할 때 코드 배포 없이 데이터만 등록하면 됐습니다. 신규 단지 하나를 연동하는 데 1주 정도 걸리던 일이 1~2일로 줄었습니다.</p>
+
+  <h3>3. 명령 하나에 연결 하나&nbsp;— 파이프라인 구성</h3>
+  <p>엘리베이터 서버와 주고받는 내용은 “호출 명령을 한&nbsp;번 전송하고, 응답이 있으면 한&nbsp;번 받는다”가 전부였습니다. 그래서 연결을 유지하지 않고 호출마다 연결을 열고, 명령을 전송하고, 응답을 읽으면 바로 닫았습니다. 파이프라인에는 핸들러 2개만 두었습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— TCP 호출부: 연결 하나로 명령 하나를 보내고 닫는 흐름</p>
+  <pre tabindex="0" class="art"><code class="language-plaintext">TCP 호출(엘리베이터, 연결 정보)
+  이벤트 루프 그룹 생성
+  부트스트랩 설정
+    채널 종류 = NIO 소켓
+    SO_LINGER = 0           // 닫을 때 기다리지 않음
+    SO_REUSEADDR = 켬
+    파이프라인 = [
+      읽기 타임아웃 핸들러(유형별 시간),
+      호출 핸들러 ]
+  방화벽 IP:포트로 연결하고 연결이 닫힐 때까지 대기
+  실패하면 → 실패 이력 저장, 오류 로그
+  마지막에 이벤트 루프 그룹 정리</code></pre>
+  <p>위는 처음 구현입니다. 이벤트 루프 그룹 공유, 비동기 콜백, 연결 타임아웃 명시는 이후에 수정했고, 결정&nbsp;4에 적었습니다.</p>
+  <p>호출 핸들러가 하는 일은 3가지입니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 호출 핸들러: 연결되면 보내고, 읽으면 판정하고, 다 읽으면 닫기</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">연결됨(채널)
+</span><span class="ln" style="--i:2">  호출 층 = BLE 디바이스별 호출 층 매핑에서 찾기 (없으면 오류)
+</span><span class="ln" style="--i:2">  명령 바이트 = 제조사 유형에 맞는 명령 만들기
+</span><span class="ln" style="--i:4">    (호기, 동 · 라인, 호출 층, 방향)
+</span><span class="ln" style="--i:2">  채널에 쓰고 내보내기
+</span><span class="ln">
+</span><span class="ln">읽음(채널, 받은 바이트)
+</span><span class="ln" style="--i:2">  응답 문자열 = 유형에 따라 텍스트로 읽거나 16진수로 풀기
+</span><span class="ln" style="--i:2">  응답이 실패를 뜻하면 → 실패 이력 저장
+</span><span class="ln" style="--i:2">  아니면 → 성공 이력 저장
+</span><span class="ln" style="--i:2">  요청 · 응답 내용을 로그로 남김
+</span><span class="ln">
+</span><span class="ln">읽기 끝남(채널) → 채널 닫기
+</span><span class="ln">예외(채널) → 채널 닫기</span></code></pre>
+  <p>제조사 유형마다 명령을 생성하는 부분은 “유형&nbsp;→ 명령 생성 함수”로 분리해 두었습니다. 명령 형식에는 텍스트 형식과 고정 길이 바이너리 형식이 있어서, 응답도 유형에 따라 텍스트로 읽거나 16진수로 변환해 로그에 남겼습니다.</p>
+
+  <h3>4. 무응답을 어떻게 볼지&nbsp;— 유형별 타임아웃</h3>
+  <p>엘리베이터 서버의 응답 방식은 단지마다 달랐습니다. 명령을 받으면 짧은 응답을 바로 반환하는 서버가 대부분이었습니다. 하지만 응답을 아예 반환하지 않는 서버도 있었고, 처리 결과를 텍스트로 조금 늦게 반환하면서 실패일 때만 실패 문구를 넣는 서버도 있었습니다. 그래서 읽기 타임아웃 핸들러가 무응답을 만났을 때 처리 방식을 단지 설정에 따라 구분했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 읽기 타임아웃 핸들러: 무응답을 단지 특성에 따라 성공 또는 실패로 기록</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">읽기 유휴 감지(채널)
+</span><span class="ln" style="--i:2">  이미 처리했으면 → 끝
+</span><span class="ln" style="--i:2">  이 단지가 "정상이면 응답이 오는 단지"면
+</span><span class="ln" style="--i:4">    실패 이력 저장
+</span><span class="ln" style="--i:4">    읽기 타임아웃 예외를 파이프라인에 전달
+</span><span class="ln" style="--i:2">  아니면 ("응답 없음이 정상인 단지")
+</span><span class="ln" style="--i:4">    성공 이력 저장
+</span><span class="ln" style="--i:2">  채널 닫기, 처리했음 표시</span></code></pre>
+  <p>타임아웃 값도 유형별로 다르게 두었습니다. 바로 응답하는 유형은 1초가 안 되는 짧은 값으로, 결과를 늦게 반환하는 유형만 몇 초로 길게 정했습니다. 엘리베이터 호출은 사용자가 현관을 지나는 몇 초 안에 끝나야 의미가 있어서, 응답을 오래 기다릴 이유가 없었습니다.</p>
+
+  <h3>5. 실패 처리&nbsp;— 한&nbsp;번만 재시도하고 알림</h3>
+  <p>호출 결과는 성공이든 실패든 호출 이력으로 남겼습니다. 이력에는 단지, 사용자, 동&nbsp;· 호, BLE 디바이스, 호기, 호출 층, 성공&nbsp;· 실패 상태가 들어갑니다. 이 이력으로 단지별 실패를 찾았고, 운영 중 요청 실패율이 1% 미만인 것을 확인했습니다.</p>
+  <p>실패하면 바로 한&nbsp;번 재전송하고, 두&nbsp;번째도 실패하면 그 요청은 폐기하고 Slack으로 알림을 발송했습니다. 폐기한 요청을 나중에 재전송하지 않은 이유는 결정&nbsp;3에 정리했습니다.</p>
+
+  <h3>6. 단지 서버를 거쳐 호출하는 경로</h3>
+  <p>모든 단지가 클라우드에서 단지 방화벽에 바로 연결하는 구조는 아니었습니다. 일부 단지는 클라우드가 단지 서버 에이전트의 HTTP API를 호출하고, 에이전트가 단지 안에서 엘리베이터 쪽으로 TCP 명령을 전송했습니다. 클라우드 쪽에서는 이 경로도 같은 호출 인터페이스 뒤에 두어, 출입 서비스는 어느 경로로 가는지 몰라도 되게 했습니다. 에이전트 API 인증 토큰은 단지별로 메모리에 보관하고 만료 10분 전에 새로 발급받았습니다. 에이전트 쪽 TCP 전송도 클라우드와 같은 파이프라인 구성(읽기 타임아웃 + 호출 핸들러)&#8288;으로 구현했습니다.</p>
+
+  <div class="callout"><span class="label">설계 포인트</span><p>상대 서버를 변경할 수 없으니 상대 서버의 동작에 맞추는 쪽을 선택했습니다. 연결은 짧게 사용하고 바로 닫고, 무응답이 성공인지 실패인지는 단지마다 정하고, 단지마다 다른 주소와 형식은 코드가 아니라 데이터로 관리했습니다.</p></div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>이 기능에서 내린 핵심 결정은 4가지입니다.</p>
+  <ol>
+    <li>연결을 유지하지 않고 명령마다 연결을 열고 바로 닫았습니다.</li>
+    <li>무응답과 타임아웃을 단지&nbsp;· 제조사 유형별로 판정했습니다.</li>
+    <li>재시도는 즉시 한&nbsp;번만 하고, 두&nbsp;번째 실패는 폐기했습니다.</li>
+    <li>Netty를 사용하되 파이프라인은 프레임 디코더 없이 가장 단순하게 두었습니다.</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 명령마다 연결을 열고, 전송하고, 바로 닫는다 (SO_LINGER 0, SO_REUSEADDR)</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>엘리베이터 서버는 다른 업체 소유라 설정을 변경할 수 없었습니다. 일부 서버는 외부에서 들어온 연결을 정리하지 않고 열어 두어, 호출이 몰리면 멈췄습니다(사례&nbsp;1). 주고받는 내용은 “명령 한&nbsp;번, 응답 한&nbsp;번”이었습니다.</dd>
+      <dt class="key">선택</dt><dd>호출마다 TCP 연결을 새로 열고, 응답을 읽거나 타임아웃이 나면 바로 닫았습니다. 닫을 때 기다리지 않도록 <code>SO_LINGER</code>를 0으로 두고, <code>SO_REUSEADDR</code>를 활성화했습니다.</dd>
+      <dt class="key">근거</dt><dd>상대 서버가 연결을 스스로 정리하지 않으니, 우리 쪽에서 빨리 끊는 것 말고는 방법이 없었습니다. 명령 하나로 끝나는 통신이라, 연결을 유지해 줄일 수 있는 연결 수립 비용보다 상대 서버에 연결이 쌓이는 위험이 더 컸습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>단지마다 연결 하나를 계속 유지</strong>&nbsp;— 상대가 한 연결로 여러 명령을 받는지 알 수 없었고, 끊김 감지&nbsp;· 재연결&nbsp;· 하트비트를 직접 구현해야 함</li>
+        <li><strong>연결 풀</strong>&nbsp;— 상대가 오래된 연결을 어떻게 다루는지 모르는 상태에서 연결을 오래 유지하는 방식은 맞지 않았음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>호출마다 TCP 연결을 새로 맺는 시간만큼 더 걸립니다. RST로 끊으면 상대가 처리하지 않은 데이터가 버려질 수 있어서, 응답을 다 읽은 뒤나 타임아웃 뒤에만 닫았습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>명령 하나에 연결 하나는 지금 돌아봐도 맞는 선택입니다. 다만 <code>SO_REUSEADDR</code>는 주로 바인드하는 쪽에서 의미가 있어서 접속하는 쪽인 우리에게는 효과가 크지 않았을 것입니다. 옵션마다 효과를 따로 확인하고 필요한 것만 남기려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 무응답과 타임아웃을 단지&nbsp;· 제조사 유형별로 판정한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>패킷을 캡처해 보니 응답 방식이 3가지로 나뉘었습니다. 짧은 응답을 바로 반환하는 서버, 응답을 전혀 반환하지 않는 서버, 결과를 늦게 텍스트로 반환하고 실패일 때만 실패 문구를 넣는 서버입니다.</dd>
+      <dt class="key">선택</dt><dd>단지마다 “정상이면 응답이 오는가”를 설정으로 두고, 읽기 타임아웃이 나면 그 값에 따라 성공 또는 실패로 기록했습니다. 타임아웃은 바로 응답하는 유형은 1초 미만, 늦게 응답하는 유형은 몇 초로 구분하고, 늦게 응답하는 유형은 실패 문구로 판정했습니다.</dd>
+      <dt class="key">근거</dt><dd>응답이 없어도 엘리베이터가 정상으로 내려오는 단지가 실제로 있었습니다(사례&nbsp;2). 이런 단지를 “무응답 = 실패”로 보면 모든 호출이 실패로 남고, 재시도로 같은 명령이 두&nbsp;번 나갑니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>모든 단지에 같은 타임아웃, 무응답은 실패</strong>&nbsp;— 무응답이 정상인 단지가 전부 실패로 기록되고, 늦게 응답하는 유형은 실패 응답을 받기 전에 끊김</li>
+        <li><strong>전송만 되면 성공</strong>&nbsp;— 실패 응답을 보내 주는 서버의 정보를 버리고, 실패율을 측정할 방법이 사라짐</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>“무응답 = 성공”인 단지에서는 엘리베이터가 실제로 움직이지 않아도 서버가 알 수 없고, 입주민 문의로만 알 수 있었습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>단지별 응답 특성을 코드 안 목록으로 관리해서, 새 단지마다 코드를 수정해 배포해야 했습니다. 방화벽 주소처럼 단지 설정 데이터로 두려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 실패하면 즉시 한&nbsp;번만 재시도하고, 두&nbsp;번째 실패는 버리고 알림을 보낸다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>엘리베이터 호출은 사용자가 현관을 지나 엘리베이터 앞에 서기까지 몇 초 안에 끝나야 의미가 있습니다. 네트워크가 잠깐 불안정한 실패와, 단지 장비가 멈춰 계속 실패하는 경우가 섞여 있었습니다.</dd>
+      <dt class="key">선택</dt><dd>첫 실패는 즉시 한&nbsp;번 재전송하고, 두&nbsp;번째도 실패하면 그 요청은 폐기하고 Slack 알림을 보냈습니다. 실패 이력은 모두 남겼습니다.</dd>
+      <dt class="key">근거</dt><dd>몇 초 뒤에 도착하는 엘리베이터는 의미가 없고, 사용자가 이미 탄 뒤라면 빈 엘리베이터를 한&nbsp;번 더 호출합니다. 일시적인 실패는 즉시 한&nbsp;번 재전송하면 대부분 해결되고, 계속 실패하면 사람이 장비를 확인해야 합니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>지수 백오프로 여러 번 재시도</strong>&nbsp;— 간격을 벌리는 사이에 호출이 끝나야 하는 몇 초가 지나 버림</li>
+        <li><strong>실패한 호출을 큐에 넣어 나중에 재처리</strong>&nbsp;— 늦게 처리된 호출은 의미가 없고, 엉뚱한 시점에 엘리베이터를 움직임</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>두&nbsp;번 연속 실패한 사용자는 직접 버튼을 눌러야 합니다. “무응답 = 성공”인 단지에서는 재시도 자체가 일어나지 않습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>같은 정책을 선택하되, 단지 하나가 계속 실패할 때 요청마다 알림이 가지 않도록 단지 단위로 묶어 한&nbsp;번만 알림을 보내려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;4</span> Netty를 사용하되, 프레임 디코더 없이 가장 단순한 파이프라인으로 둔다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>짧은 일정 안에 설계부터 운영까지 끝내야 했습니다. 단지마다 명령 형식이 달라 텍스트와 바이너리를 모두 다뤄야 했고, 출퇴근 시간대에는 수백 건이 동시에 들어왔습니다.</dd>
+      <dt class="key">선택</dt><dd>파이프라인에는 읽기 타임아웃 핸들러와 호출 핸들러만 두었습니다. 처음 읽은 바이트를 그대로 응답 하나로 간주해 판정했고, 읽기가 끝나면 바로 연결을 닫았습니다.</dd>
+      <dt class="key">근거</dt><dd>바이너리 명령은 Netty의 바이트 버퍼로 다루기 편했고, 타임아웃과 연결 종료를 핸들러 이벤트로 분리해 처리할 수 있었습니다. 응답은 수십 바이트 이하라 TCP 세그먼트 하나에 들어가 나뉘어 올 가능성은 낮다고 판단했습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>Java 기본 소켓을 블로킹 방식으로 사용</strong>&nbsp;— 타임아웃&nbsp;· 연결 정리를 직접 구현해야 했고, 동시 요청만큼 스레드가 묶임</li>
+        <li><strong>유형마다 프레임 디코더 두기</strong>&nbsp;— 응답 형식마다 디코더를 구현해야 해서, 판정에 필요한 정보가 적은 상황에서 우선순위를 낮췄음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>응답이 나뉘어 오면 앞부분만 확인해 판정합니다. 늦게 응답하는 유형에서 실패 문구가 뒤쪽 조각에 오면 성공으로 잘못 기록될 수 있습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>처음 구현은 사실상 블로킹으로 동작해서, 이후 3가지를 수정했습니다.<ul>
+          <li>이벤트 루프 그룹을 애플리케이션 전체에서 하나만 생성해 공유</li>
+          <li>연결&nbsp;· 닫힘 결과를 콜백으로 받아 요청 스레드가 묶이지 않게 변경</li>
+          <li>기본값 30초이던 연결 타임아웃을 1~2초로 명시&nbsp;— 방화벽이 응답하지 않으면 연결 시도 하나가 30초 동안 스레드를 묶을 수 있었음</li>
+        </ul>응답을 분리하는 방식은 그대로라서, 다시 한다면 형식에 맞는 프레임 디코더(<code>LengthFieldBasedFrameDecoder</code> 등)&#8288;를 앞에 두려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 엘리베이터 호출 기능을 운영하던 중, 호출이 몰리면 상대 엘리베이터 서버가 멈춤</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>BLE로 공동현관을 열면 단지 방재실의 엘리베이터 서버에 Netty로 TCP 호출 명령을 보내는 기능을 운영하고 있었습니다. 엘리베이터 서버는 단지마다 다른 업체 소유였습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>일부 단지에서 출퇴근 시간처럼 호출이 몰리면 엘리베이터 서버가 더 이상 명령을 받지 않았고, 그 단지의 호출이 모두 실패로 기록됐습니다. 장애가 이어지는 동안 그 단지에서는 BLE 출입은 되지만 엘리베이터가 내려오지 않았습니다.</dd>
+      <dt class="key">원인</dt><dd>호출 이력의 단지별 성공&nbsp;· 실패 기록으로 확인해 보니, 그 엘리베이터 서버는 사용이 끝난 연결을 스스로 정리하지 않고 열어 두었습니다. 정리되지 않은 연결이 어느 수준을 넘으면 새 연결을 처리하지 못했습니다. 다른 업체 소유라 그쪽 설정은 수정할 수 없었고, 상태를 미리 알 방법도 없었습니다.</dd>
+      <dt class="key">해결</dt><dd>응답을 읽거나 타임아웃이 나면 우리 쪽에서 즉시 닫고, <code>SO_LINGER</code>를 0으로 설정해 닫을 때 기다리지 않게 했습니다(결정&nbsp;1). 같은 방식을 단지 서버 경유 경로에도 적용했습니다.</dd>
+      <dt class="key">결과</dt><dd>이후 전체 요청 실패율은 1% 미만이었습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 엘리베이터 호출 기능을 운영하던 중, 엘리베이터는 내려오는데 이력에는 모두 실패로 남는 단지</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>호출 결과는 엘리베이터 서버의 응답으로 판정했고, 읽기 타임아웃 핸들러는 응답이 없으면 실패로 기록했습니다. 실패한 호출은 재시도 대상이 됩니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>특정 단지에서 엘리베이터는 정상으로 로비에 내려오는데, 호출 이력에는 모든 호출이 실패로 기록됐습니다. 사용자 경험에는 문제가 없었지만, 그 단지의 실패율 집계로는 진짜 실패를 구분할 수 없었습니다. 실패로 판정된 호출은 재시도 대상도 됐습니다.</dd>
+      <dt class="key">원인</dt><dd>그 단지의 엘리베이터 서버는 명령을 처리하지만 응답을 반환하지 않는 방식이었습니다. 응답이 없는 상태에서도 엘리베이터가 로비로 내려오는 것으로 확인했습니다.</dd>
+      <dt class="key">해결</dt><dd>단지마다 “정상이면 응답이 오는가” 값을 두고, 무응답이 정상인 단지는 타임아웃을 성공으로 기록하게 바꿨습니다(결정&nbsp;2). 수정 뒤 그 단지의 이력이 성공으로 기록됐습니다. 다만 이 값은 코드 안 목록으로 관리해 새 단지마다 배포해야 했고, “무응답 = 성공” 단지의 실제 실패는 이 구조에서는 서버가 알 수 없습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>응답 방식은 단지를 연동할 때 정하는 설정 항목이 됐습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 단지 서버 에이전트를 거쳐 호출하던 중, 모든 요청에 IOException이 남음</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>일부 단지는 단지 서버 에이전트를 거쳐 홈네트워크 장비에 호출 명령을 보냈습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>엘리베이터는 정상으로 움직이는데 에이전트 로그에는 요청마다 <code>IOException</code> 스택 트레이스가 남아 진짜 오류가 묻혔습니다. 기능에는 영향이 없었지만, 로그로 장애를 찾기 어려웠습니다.</dd>
+      <dt class="key">원인</dt><dd>그 단지의 홈네트워크 장비는 명령 패킷을 받자마자 매번 연결을 끊었고, 그때도 엘리베이터는 정상으로 움직였습니다. 응답을 기다리던 중에 상대가 끊으니 Netty가 예외 이벤트로 <code>IOException</code>을 전달했습니다.</dd>
+      <dt class="key">해결</dt><dd>이 경로의 <code>IOException</code>은 상대가 정상으로 끊은 것으로 간주해 기록하지 않고, 그 밖의 예외만 남겼습니다. 어느 경우든 채널은 닫습니다. 예외 종류만으로 무시하므로 명령을 전송하기 전에 끊긴 경우도 기록되지 않을 수 있습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>변경할 수 없는 상대와 통신할 때는 연결의 시작과 끝을 우리 쪽이 책임져야 합니다.</summary><p>상대 엘리베이터 서버가 연결을 정리하지 않아 멈췄을 때, 그쪽 설정은 변경할 수 없었습니다. 연결을 짧게 사용하고 우리가 먼저 확실히 닫는 것으로 해결했고, 외부 장비 연동에서는 상대가 기대한 대로 동작할 것이라고 가정하지 않게 됐습니다.</p></details>
+    <details><summary>타임아웃은 기술 값이 아니라 기능이 끝나야 하는 시간에 맞춰 정해야 합니다.</summary><p>엘리베이터 호출은 몇 초 안에 끝나야 의미가 있어서, 타임아웃&nbsp;· 재시도 횟수&nbsp;· 지연 재처리 여부를 모두 그 시간에 맞춰 정했습니다. 나중에 클라우드와 단지 사이 메시지 전달에 지수 백오프를 적용한 것과는 정반대 결정이었습니다. 데이터가 늦게라도 전달돼야 하는지에 따라 결정이 달라졌습니다.</p></details>
+    <details><summary>“무응답”은 실패가 아닐 수 있고, 무엇이 정상인지는 캡처로 확인해야 합니다.</summary><p>엘리베이터는 잘 내려오는데 실패로만 기록되던 단지는 엘리베이터 서버가 원래 응답을 반환하지 않는 방식이었습니다. 명령 형식과 마찬가지로 응답 방식도 단지마다 직접 확인해야 했습니다.</p></details>
+    <details><summary>프레임워크를 사용하는 것과 그 실행 모델을 따르는 것은 다른 문제입니다.</summary><p>Netty를 사용했지만 호출마다 이벤트 루프 그룹을 생성하고 결과가 나올 때까지 기다려서 사실상 블로킹 방식으로 동작했습니다. 그때는 호출이 짧아서 문제가 드러나지 않았을 뿐이었고, 이후 이벤트 루프 공유와 비동기 콜백으로 수정했습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://netty.io/wiki/user-guide-for-4.x.html#dealing-with-a-stream-based-transport">Netty 4.x User Guide&nbsp;— Dealing with a Stream-&#8288;based Transport</a>&nbsp;— TCP 바이트 스트림에서 메시지 경계를 디코더로 나누는 방법, 클라이언트 Bootstrap 예제의 EventLoopGroup 사용</li>
+    <li><a href="https://netty.io/4.1/api/io/netty/handler/timeout/IdleStateHandler.html">Netty API&nbsp;— IdleStateHandler</a>&nbsp;— 읽기 유휴 시간과 <code>READER_IDLE</code> 이벤트, <code>ReadTimeoutHandler</code>와의 관계</li>
+    <li><a href="https://github.com/netty/netty/blob/4.1/transport/src/main/java/io/netty/channel/DefaultChannelConfig.java">Netty 소스&nbsp;— DefaultChannelConfig (4.1)</a>&nbsp;— 연결 타임아웃 기본값 30초</li>
+    <li><a href="https://docs.oracle.com/javase/8/docs/api/java/net/StandardSocketOptions.html#SO_LINGER">Java SE 8&nbsp;— StandardSocketOptions</a>&nbsp;— <code>SO_LINGER</code>의 linger 시간 정의, <code>SO_REUSEADDR</code>와 <code>TIME_WAIT</code></li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="문서-없는-엘리베이터-제어-프로토콜-해석.html"><span class="t">문서 없는 엘리베이터 제어 프로토콜 해석&nbsp;— 패킷 캡처로 필드를 찾고 제조사별 인터페이스로 만들기</span><span class="meta">네트워크&nbsp;· IoT&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.03&nbsp;– 2021.04&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 TCP, Netty, Kotlin 외 1개</span></a></li>
+      <li><a href="MCP-서버-직접-구현.html"><span class="t">Spring Boot 안에 MCP 서버 직접 구현&nbsp;— stateless JSON-&#8288;RPC, 키별 도구 목록, OAuth 인가 서버</span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.09&nbsp;– 2026.11&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin, Spring Boot</span></a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html"><span class="t">클라우드&nbsp;· 단지 서버 통신 구조 개선&nbsp;— 쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.11&nbsp;– 2022.05&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin, Spring Boot</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=network">네트워크&nbsp;· IoT 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="next" href="문서-없는-엘리베이터-제어-프로토콜-해석.html"><span class="dir">다음 글 →</span><strong>문서 없는 엘리베이터 제어 프로토콜 해석</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

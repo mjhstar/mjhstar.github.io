@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>멱등성 설계 · 기술 노트</title>
+<meta name="description" content="보상 지급 멱등 키, 재시도하면 안 되는 상품권 발송, 제휴사 인바운드 API upsert, 동시 요청을 멱등 응답으로 바꾼 본인인증 확정까지 같은 요청이 여러 번 와도 효과는 한 번만 나게 설계한 방법을 정리합니다.">
+<meta property="og:title" content="멱등성 설계">
+<meta property="og:description" content="보상 지급 멱등 키, 재시도하면 안 되는 상품권 발송, 제휴사 인바운드 API upsert, 동시 요청을 멱등 응답으로 바꾼 본인인증 확정까지 같은 요청이 여러 번 와도 효과는 한 번만 나게 설계한 방법을 정리합니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li class="is-open"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a><ul>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html">미니게임 보상 지급 설계</a></li>
+      <li><a href="멱등성-설계.html" aria-current="page">멱등성 설계</a></li>
+      <li><a href="InnoDB-갭-락-데드락.html">없는 행을 잠그면 생기는 MySQL 데드락</a></li>
+      <li><a href="경매-동시성-비관적-락.html">경매 입찰 동시성 제어</a></li>
+      <li><a href="스프링-트랜잭션-경계와-전파.html">Spring 트랜잭션 경계와 전파</a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html">대량 데이터 이관과 스키마 동기화</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성</a><span class="period"><span class="k">작업 기간</span> 2026.05&nbsp;– 2026.12</span><span class="ctx">중고차 거래 플랫폼</span></p>
+  <h1>멱등성 설계</h1>
+  <p class="post-sub">보상 지급&#8288;·<wbr>상품권 발송&#8288;·<wbr>외부 API에서 중복 요청을 한&nbsp;번만 처리하기</p>
+  <ul class="tags"><li>Idempotency</li><li>Idempotency Key</li><li>원장 설계</li><li>외부 API 연동</li><li>상태 머신</li><li>Kotlin</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 중복 실행이 비용으로 이어지는 기능들</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">응모권 보상&nbsp;· 상품권 발송&nbsp;· 인바운드 API&nbsp;· 본인인증 결과 조회가 중복 요청에도 한&nbsp;번만 처리되도록 구현하면서 겪은 문제와 해결 과정을 정리했습니다. 같은 요청은 여러 경로로 다시 들어옵니다. 버튼을 두&nbsp;번 누르거나, 응답이 유실되거나, 제휴사가 같은 통지를 재전송하기도 합니다. 이 4가지 기능을 "여러 번 요청돼도 효과는 한&nbsp;번"(멱등)&#8288;이 되게 구현했고, 재시도하면 안 되는 외부 호출은 결과를 모를 때 조회로 확정했습니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li class="is-open"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a><ul>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html">미니게임 보상 지급 설계</a></li>
+      <li><a href="멱등성-설계.html" aria-current="page">멱등성 설계</a></li>
+      <li><a href="InnoDB-갭-락-데드락.html">없는 행을 잠그면 생기는 MySQL 데드락</a></li>
+      <li><a href="경매-동시성-비관적-락.html">경매 입찰 동시성 제어</a></li>
+      <li><a href="스프링-트랜잭션-경계와-전파.html">Spring 트랜잭션 경계와 전파</a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html">대량 데이터 이관과 스키마 동기화</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 중복 실행이 비용으로 이어지는 기능들<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>저는 중고차 거래 플랫폼에서 돈이나 돈과 같은 가치가 있는 것을 다루는 기능을 여러 개 개발했습니다.</p>
+  <ul>
+    <li>미션을 하면 응모권을 주는 주간 이벤트 보상</li>
+    <li>경매 이벤트 참여자에게 모바일 상품권을 발송하는 공통 발송 플랫폼(공통 발송과 상품권 업체 연동을 혼자 만듦)</li>
+    <li>정비 제휴사가 우리 쪽으로 정비 이력을 전송하는 인바운드 API</li>
+    <li>여러 서비스가 함께 사용하도록 만든 본인인증 플랫폼</li>
+  </ul>
+  <p>환경은 Spring Boot + Kotlin, MySQL, JPA입니다. 본인인증 플랫폼은 Java에서 Kotlin으로 전환했습니다. 연동하는 외부 업체는 상품권 발송 대행사, 신용평가사 본인확인, 정비 제휴사, PG사입니다. 업체마다 재시도와 콜백, 멱등 지원 방식이 달랐고, 우리가 변경할 수 없었습니다.</p>
+  <p>4가지 기능 모두 <strong>중복 실행이 바로 금전 손실이나 불공정으로 이어집니다</strong>. 응모권이 두&nbsp;번 지급되면 추첨이 불공정해지고, 상품권이 두&nbsp;번 발송되면 실제 비용이 두&nbsp;번 나갑니다.</p>
+  <p>특히 상품권 발송 대행사 API는 호출할 때마다 선불 잔액이 차감되고, 별도 테스트 환경도 없었습니다. "타임아웃이 발생했으니 한&nbsp;번 더 보내자"는 흔한 대응이 여기서는 이중 발송과 이중 차감으로 이어집니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>멱등성에서 확인할 2가지&nbsp;— 효과와 응답</h3>
+  <p>멱등(idempotent)&#8288;한 연산은 여러 번 실행해도 한&nbsp;번 실행한 것과 결과가 같습니다. HTTP의 <code>PUT</code>, <code>DELETE</code>는 정의상 멱등이고 <code>POST</code>는 아닙니다. 실제로 기능을 만들 때는 메서드 이름보다 아래 2가지를 확인했습니다.</p>
+  <ul>
+    <li><strong>효과가 한&nbsp;번만</strong> 나는가: 응모권 지급, 상품권 발송, 입금 처리 같은 부수 효과</li>
+    <li><strong>같은 응답</strong>을 반환하는가: 두&nbsp;번째 요청에 이미 처리했다는 오류 대신 첫 요청의 결과를 반환하면, 클라이언트가 안전하게 재시도할 수 있습니다</li>
+  </ul>
+  <p>메시지 시스템에서 말하는 "정확히 한&nbsp;번(exactly-&#8288;once)" 처리도 실제로는 <strong>최소 한&nbsp;번 전달 + 멱등 처리</strong>의 조합으로 만듭니다.</p>
+
+  <h3>중복을 판정하는 도구</h3>
+  <p>중복을 판정하는 방법과 각 방법을 사용한 곳입니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>도구</th><th>판정 방법</th><th>이 글에서 사용한 곳</th></tr></thead>
+    <tbody>
+      <tr><td>멱등 키 + 유니크 제약</td><td>호출자가 준 키로 INSERT, 이미 있으면 기존 결과 반환</td><td>보상 지급, 상품권 발송 요청</td></tr>
+      <tr><td>자연 키 upsert</td><td>외부 시스템의 ID로 있으면 갱신, 없으면 생성</td><td>제휴사 정비 이력</td></tr>
+      <tr><td>상태 머신 + 조건부 전이</td><td>"대기 상태일 때만" 진행, 영향받은 행이 0이면 이미 처리됨</td><td>PG 입금 통지, 발송 선점</td></tr>
+      <tr><td>낙관적 락 <code>@Version</code></td><td>동시 갱신 중 나중에 커밋하려는 쪽을 감지</td><td>본인인증 결과 조회, 발송 요청</td></tr>
+      <tr><td>중복 판정 테이블</td><td>"이 행동을 이미 했는가"를 유니크 키로 기록</td><td>공유하기 미션</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>외부 호출 결과의 3가지 분류&nbsp;— 성공, 확정 실패, 결과 불명</h3>
+  <p>외부 호출의 결과를 성공과 실패 2가지로만 보면 타임아웃을 실패로 처리합니다. 하지만 타임아웃은 "상대가 처리했는지 모른다"는 뜻입니다. 상대가 이미 처리했는데 우리가 재시도하면 중복이 됩니다.</p>
+  <p>그래서 결과를 <strong>성공&nbsp;/ 확정 실패&nbsp;/ 결과 불명</strong> 3가지로 구분했습니다. 결과 불명은 재시도가 아니라 조회로 확정합니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <h3>1. 보상 지급&nbsp;— 멱등 키로 지급 행을 남기고, 원장 적립과 한 트랜잭션으로 묶는다</h3>
+  <p>주간 이벤트 보상의 응모권 지급은 두 부분입니다. 미션 쪽에서 지급 여부를 판단해 지급 행을 남기고, 응모권 원장에 실제 지급을 기록합니다. 응모권 원장은 응모 기능을 맡은 동료가 설계&nbsp;· 구현했고, 저는 미션 쪽 지급과 원장 연결을 맡았습니다.</p>
+  <p>처음에는 원장이 다른 서비스에 있다고 보고 3단계로 설계했습니다.</p>
+  <ol>
+    <li>지급 행을 요청됨 상태로 먼저 커밋</li>
+    <li>같은 멱등 키로 원장 호출</li>
+    <li>결과에 따라 확정이나 실패로 변경</li>
+  </ol>
+  <p>그런데 개발 도중 원장이 같은 서비스&nbsp;· 같은 DB의 테이블로 이관되면서 전제가 바뀌었습니다.</p>
+  <p>3단계 구조에서는 원장 호출 실패를 무시하고 사용자에게 성공을 반환했습니다. 요청됨으로 남은 행을 다시 처리할 배치는 아직 없었습니다. 그대로 두면 "화면은 받았는데 원장에는 없는" 미지급이 남을 수 있었습니다.</p>
+  <p>그래서 지급 기록과 원장 적립, 확정을 <strong>한 로컬 트랜잭션</strong>으로 통합했습니다(결정&nbsp;1). 원장이 이관되기 전까지 원장 연결부는 항상 빈 결과를 반환하는 임시 코드였습니다. 3단계 구조가 실제 원장과 함께 동작한 적은 없습니다.</p>
+  <p>멱등성은 2곳에서 지킵니다.</p>
+  <ul>
+    <li>지급 테이블의 멱등 키 유니크 제약이 같은 미션 완료를 한 행으로 모읍니다.</li>
+    <li>원장도 (사용자, 멱등 키) 유니크 제약이 있어서, 같은 키로 다시 호출하면 처음 지급한 결과를 반환합니다.</li>
+  </ul>
+  <p>미션 쪽은 새로 지급한 경우와 이미 지급한 경우를 같은 성공으로 봅니다. 이번 주 획득 수 같은 화면 숫자는 이 지급 테이블에서만 계산하고, 실패 상태는 제외합니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 보상 지급 정산: 지급 기록&nbsp;· 원장 적립&nbsp;· 확정을 한 트랜잭션으로</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">지급 정산 (트랜잭션 하나 — 오케스트레이터가 아니라 이 구간만)
+</span><span class="ln" style="--i:2">  첫 읽기: 미션 진행 행을 잠금 조회 (FOR UPDATE)
+</span><span class="ln" style="--i:4">    → 스냅샷이 잠금 뒤에 만들어져, 앞 요청이 커밋한 지급을 본다
+</span><span class="ln" style="--i:2">  이미 지급됐으면 → 기존 결과 반환 (재요청은 409 또는 같은 응답)
+</span><span class="ln" style="--i:2">  지급 행 저장 (멱등 키 UNIQUE)
+</span><span class="ln" style="--i:2">  원장에 같은 멱등 키로 적립
+</span><span class="ln" style="--i:4">    — 원장 쪽은 이 트랜잭션에 반드시 참여 (MANDATORY)
+</span><span class="ln" style="--i:4">    이미 같은 키로 적립돼 있으면
+</span><span class="ln" style="--i:6">      → 처음 결과를 돌려받고 같은 성공으로 처리
+</span><span class="ln" style="--i:2">  지급 행을 확정으로 바꾸고 원장 ID 기록
+</span><span class="ln">커밋 — 원장 적립이 실패하면 진행 전이 · 지급 행까지 함께 롤백</span></code></pre>
+  <p>미션 판정 쪽에도 멱등성이 필요했습니다. 공유하기 미션은 "같은 회차에, 같은 사용자가, 같은 대상에 공유했는가"를 유니크 키로 하는 중복 판정 테이블을 둡니다. <strong>INSERT가 유니크 제약에 걸리면 이미 한 행동으로 판정</strong>했습니다.</p>
+  <p>주간 상한은 이 유니크 키로 막을 수 없습니다. 대상이 다르면 다른 키이기 때문입니다. 그래서 진행 상태 행을 <code class="nws">FOR UPDATE</code>로 잠가 따로 막았습니다.</p>
+  <p>관리자가 사용자 대신 미션을 완료 처리하는 기능도 있습니다. 같은 멱등 키&nbsp;· 같은 날이면 첫 응답을 그대로 반환하고, 이미 보상받은 날을 다른 키로 다시 요청하면 409(충돌)&#8288;를 반환합니다.</p>
+
+  <h3>2. 상품권 발송&nbsp;— 재시도하면 안 되는 외부 호출</h3>
+  <p>그 뒤에는 여러 서비스가 함께 사용하는 상품권 발송 플랫폼을 혼자 만들었습니다. 접수와 정시 발송 배치, 예산 보류, 결과 재조회부터 발송 처리, 결과 불명 처리까지입니다.</p>
+  <p>그보다 앞서 상품권 발송 대행사 연동도 구현했습니다. 거래 ID 발급과 결과 조회, 미결 거래 정리입니다. 두&nbsp;번째 대행사 연동도 이어서 맡았습니다. 개발 중 바뀐 두&nbsp;번째 대행사에는 결과 조회 기능이 없어서, 그 업체 건은 운영자가 재발송할 때 원래 요청을 먼저 취소하고 새로 발급하게 했습니다.</p>
+  <p>각 서비스는 "누구에게 보낼지"와 중복 여부를 판단합니다. 발송 플랫폼은 요청 테이블, 매일 정해진 시각의 발송 배치, 서비스별 월 예산, 재조회를 맡습니다. 발송 요청은 호출자가 보내는 요청 키(예: <code>이벤트종류:대상ID</code>)&#8288;에 유니크 제약을 걸어, 같은 대상에 두&nbsp;번 요청해도 한 건만 생깁니다.</p>
+  <p>가장 조심한 곳은 대행사 호출부였습니다. 이 호출은 멱등하지 않아서, 같은 요청을 두&nbsp;번 보내면 두&nbsp;번 발송되고 두&nbsp;번 차감됩니다. 그래서 다음 불변식을 정하고 코드 주석으로 남겼습니다.</p>
+  <ol>
+    <li><strong>원장 행을 먼저 커밋한 뒤 호출한다.</strong> 시도마다 우리가 생성한 거래 ID를 원장에 기록하고 커밋한 다음에 호출합니다. 호출 중 프로세스가 종료되거나 응답이 없어도, 그 거래 ID로 조회하거나 취소할 수 있습니다. 원장 없이 호출하면 비용은 차감됐는데 우리 쪽에는 남은 행이 없게 됩니다.</li>
+    <li><strong>결과를 모르는 발송은 재전송하지 않는다.</strong> 타임아웃과 전송 오류는 결과 불명으로 기록하고, 같은 거래 ID로 결과를 조회해 확정합니다. 업체가 발급하지 않았다고 확정해 준 일반 오류만 새 거래 ID로 한&nbsp;번 더 보냅니다.</li>
+    <li><strong>차감됐지만 발급되지 않은 경우를 구분한다.</strong> 응답 코드는 성공인데 상세 결과는 실패인 경우가 있습니다. 이때는 취소 요청으로 환불받습니다.</li>
+    <li><strong>호출 구간에는 DB 트랜잭션을 걸지 않는다.</strong> 호출이 수십 초까지 걸릴 수 있어서, 그동안 커넥션을 점유하지 않게 했습니다.</li>
+  </ol>
+  <p>네&nbsp;가지 불변식을 적용한 발송 처리는 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 상품권 발송 처리: 한&nbsp;번만 호출하고 결과 불명은 조회로 확정</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">발송 (트랜잭션 없음 — 느린 외부 호출 동안 커넥션을 잡지 않는다)
+</span><span class="ln" style="--i:2">  ① 새 거래 ID를 원장에 먼저 커밋 (조회 · 취소에 필요)
+</span><span class="ln" style="--i:2">  발송이 막혀 있으면 → 차단으로 기록하고 종료
+</span><span class="ln" style="--i:2">  ② 대행사 발송 API 호출 — 이 거래 ID로는 한 번만
+</span><span class="ln" style="--i:4">    전송 오류 · 타임아웃이면 → ③ 결과 불명으로 기록하고 종료
+</span><span class="ln" style="--i:2">  차감됐지만 발급되지 않았으면 → ④ 같은 거래 ID로 취소 (환불)
+</span><span class="ln" style="--i:2">  결과를 원장에 반영
+</span><span class="ln">
+</span><span class="ln">결과 불명 재조회 배치 (다시 보내지 않는다)
+</span><span class="ln" style="--i:2">  같은 거래 ID로 결과 조회
+</span><span class="ln" style="--i:4">    발행 확인 → 발송 완료 / 미발행 확인 → 실패
+</span><span class="ln" style="--i:4">    아직 모름 → 다음 주기에 다시 조회</span></code></pre>
+  <div class="diagram"><pre tabindex="0" class="art">
+대기 ──선점──&gt; 발송 중
+대기 ──예산 부족·발송 한도──&gt; 예산 보류
+대기 ──관리자 취소──&gt; 취소됨
+
+발송 중
+ ├──&gt; 발송 완료
+ ├──&gt; 실패 ──(재시도 가능)──&gt; 대기
+ ├──&gt; 최종 실패
+ └──&gt; 결과 불명 ──결과 조회──&gt; 발송 완료 | 실패
+</pre></div>
+  <p>돈이 걸린 경로라서 플랫폼에는 다음 장치도 두었습니다.</p>
+  <ul>
+    <li><strong>예산은 판단이 어려우면 보류</strong>: "이미 발송된 금액 + 결과 불명 건의 예상 금액 + 이번 건 &gt; 예산"이면 보류합니다. 예산 행이 없어도 보류합니다. 결과 불명 건의 금액을 예산에 미리 포함하지 않으면, 나중에 성공으로 확정되는 순간 예산을 넘을 수 있습니다.</li>
+    <li><strong>발송 한도&nbsp;· 잔액 부족 응답</strong>을 받으면 그 회차의 나머지 발송도 보류합니다. 같은 이유로 실패할 호출을 반복하지 않기 위해서입니다.</li>
+    <li><strong>배치와 관리자 수동 작업의 경쟁</strong>은 여러 장치를 함께 사용해서 막았습니다. 상태 조건이 붙은 선점 UPDATE(영향받은 행이 1일 때만 진행), <code>@Version</code> 낙관적 락, 배치 실행 중 표시, 요청 키 유니크입니다.</li>
+    <li><strong>타임아웃은 대행사 규격을 기준으로</strong> 정했습니다. 규격에는 일정 시간 안에 응답을 못 받으면 취소하라고 정해져 있었습니다. 그래서 발송 호출의 응답 대기 시간은 그 기준보다 약간 길게 설정하고, HTTP 클라이언트의 자동 재시도는 0회로 했습니다. 잔액 조회처럼 화면이 기다리는 호출은 짧은 타임아웃 클라이언트로 분리했습니다.</li>
+    <li><strong>개발&nbsp;· 검증 환경의 "가짜 성공" 모드</strong>: 대행사에 테스트 환경이 없어서, 운영이 아닌 환경에서는 실제 호출 없이 성공 응답을 반환하는 모드를 추가했습니다. 운영에서는 애플리케이션 시작 시점에 검사해 이 모드를 사용할 수 없게 했습니다. 운영이 아닌 곳에서 실제 발송을 하려면 앱마다 플래그를 따로 켜야 합니다.</li>
+  </ul>
+  <p>관리자 화면에도 같은 원칙을 적용하고 있습니다. 응답을 받지 못한 발송 요청은 이미 접수됐을 수 있어서, 다시 보낼 때는 <strong>같은 요청 ID를 재사용</strong>합니다. 새 ID는 확정 응답을 받은 뒤에만 발급합니다. 버튼 비활성화는 더블클릭만 막을 뿐, 응답 유실 후의 재시도는 막지 못합니다.</p>
+
+  <h3>3. 인바운드 API&nbsp;— 상대의 ID로 upsert한다</h3>
+  <p>정비 제휴사가 우리 쪽으로 정비 이력을 등록&nbsp;· 수정&nbsp;· 취소하는 API도 개발했습니다. 외부 시스템은 타임아웃이 나면 같은 요청을 다시 보냅니다. 그래서 등록 API를 <strong>상대가 보낸 정비 건 ID를 키로 하는 upsert</strong>로 구현했습니다.</p>
+  <p>그 ID로 이미 행이 있으면 갱신하고, 없으면 만듭니다. 같은 요청이 몇 번 와도 결과는 한 행입니다. 모든 호출의 원문 이력은 본 처리와 별도 트랜잭션으로 먼저 남겨서, 실패한 호출도 추적할 수 있게 했습니다.</p>
+  <p>새 플랫폼으로 이관한 PG사 가상계좌 입금 통지도 같은 방식입니다. 통지 원문을 증거로 먼저 저장하고, <strong>대기 상태인 주문만</strong> 찾아 완료 처리합니다. 같은 통지가 다시 오면 그 주문은 이미 대기 상태가 아니어서 더 진행되지 않습니다. 상태가 한 방향으로만 움직이면 "대기 상태일 때만 변경한다"는 조건이 멱등 키 역할을 합니다.</p>
+
+  <h3>4. 본인인증 결과 조회&nbsp;— 동시 요청 중 충돌한 쪽에 먼저 저장된 결과로 응답</h3>
+  <p>혼자 개발한 본인인증 플랫폼에는 결과 조회 API가 있습니다. 사용자가 휴대폰 본인인증을 마치면, 서비스는 이 API로 결과를 조회합니다. 플랫폼은 신용평가사 본인확인 결과를 콜백이 아니라 직접 조회해서 가져옵니다.</p>
+  <p>재시도 등으로 같은 세션의 결과 조회 요청이 동시에 두&nbsp;번 들어오면, 한쪽은 저장 단계에서 실패했습니다. 낙관적 락 충돌이나 이미 끝난 세션을 다시 끝내려는 전이 위반이었고, 그 오류가 그대로 5xx(서버 오류) 응답으로 나갔습니다.</p>
+  <p>충돌한 요청은 실제로 실패한 것이 아니라, 같은 처리를 다른 요청이 먼저 완료한 경우였습니다. 그래서 충돌한 요청은 세션을 다시 읽어 <strong>먼저 저장된 결과를 그대로 반환하도록</strong> 변경했습니다. 이미 완료된 세션에는 외부 API를 다시 호출하지 않고 저장된 결과를 반환합니다. 경쟁 상황에서 외부 호출은 두&nbsp;번 발생할 수 있지만, 저장은 한&nbsp;번이고 응답은 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 본인인증 결과 조회: 충돌한 요청도 먼저 저장된 결과로 응답</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">결과 조회 요청 (세션, 호출 서비스)
+</span><span class="ln" style="--i:2">  호출 서비스가 세션 소유자가 아니면 → 거절
+</span><span class="ln" style="--i:2">  세션 상태에 따라
+</span><span class="ln" style="--i:4">    요청됨 → 외부 조회 후 완료 처리 (아래)
+</span><span class="ln" style="--i:4">    완료 → 외부를 다시 호출하지 않고 저장된 결과 반환
+</span><span class="ln" style="--i:4">    그 밖 → 종료된 세션 오류
+</span><span class="ln">
+</span><span class="ln">외부 조회 후 완료 처리
+</span><span class="ln" style="--i:2">  신용평가사에 결과 조회 (트랜잭션 밖)
+</span><span class="ln" style="--i:2">  아직 미완료면 → 종료가 아니므로 다시 조회할 수 있게 응답
+</span><span class="ln" style="--i:2">  짧은 트랜잭션에서 세션을 완료로 저장
+</span><span class="ln" style="--i:2">  낙관적 락 충돌이면 → 세션을 다시 읽어 먼저 저장된 결과로 응답</span></code></pre>
+  <p>오류 분류도 멱등성과 연결됩니다.</p>
+  <ul>
+    <li>외부의 일시 장애(타임아웃, 네트워크)&#8288;가 나면 세션을 처음 요청을 받은 상태로 그대로 두어, 다시 시도할 수 있게 했습니다.</li>
+    <li>영구 실패만 실패 상태로 닫았습니다.</li>
+    <li>외부 API가 아직 처리가 끝나지 않았다고 응답하면 세션을 닫지 않아서, 다시 조회할 수 있습니다.</li>
+  </ul>
+  <p>서비스 가입이 실패했을 때 본인인증 연결을 원복하는 <strong>보상 API</strong>도 멱등하게 구현했습니다. 이미 보상된 세션이면 성공으로 응답하고, 보상 대상은 이번 세션이 만든 연결로 한정했습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>판단이 갈린 지점은 3곳이었습니다.</p>
+  <ol>
+    <li>보상 지급의 기록과 원장 적립을 어떤 경계로 묶을지</li>
+    <li>비멱등 호출의 결과를 모를 때 어떻게 확정할지</li>
+    <li>동시 요청 중 충돌한 쪽에 무엇을 반환할지</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 원장이 같은 DB로 들어온 뒤, 지급 기록&nbsp;· 원장 적립&nbsp;· 확정을 한 트랜잭션으로 묶는다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>주간 이벤트 보상입니다. 미션 완료 신호 일부는 외부 콜백이라 재전송되거나 동시에 옵니다. 처음에는 응모권 원장을 다른 서비스로 보고 "요청됨 선기록&nbsp;→ 원장 호출&nbsp;→ 확정" 3단계로 설계했는데, 개발 도중 원장이 같은 DB로 이관됐고 요청됨 행을 다시 처리할 배치는 없었습니다.</dd>
+      <dt class="key">선택</dt><dd>지급 정산을 맡는 빈 하나가 지급 기록&nbsp;· 원장 적립&nbsp;· 확정을 한 트랜잭션으로 처리합니다. 원장 쪽 지급 메서드는 이미 열린 트랜잭션 안에서만 호출할 수 있게 해서, 밖에서 호출하면 예외가 발생합니다. 트랜잭션은 정산 구간에만 걸고, 첫 읽기를 잠금 읽기로 합니다.</dd>
+      <dt class="key">근거</dt><dd><p>한 트랜잭션이면 "미션은 성공했는데 응모권이 없는" 상태가 생기지 않고, 이 롤백은 실제 DB 통합 테스트로 고정했습니다.</p><p>앞단 조회까지 트랜잭션에 넣었을 때는 REPEATABLE READ 스냅샷이 잠금보다 먼저 잡혔습니다. 그래서 동시 요청 2건이 같은 멱등 키를 넣다가 500 오류가 났고, 첫 읽기를 잠금 읽기로 변경해 해결했습니다.</p></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>3단계 구조 + 요청됨 행 재처리 배치 (당시 설계)</strong>&nbsp;— 원장이 같은 DB에 있으면 재처리 배치와 대사가 추가로 필요하고, 그동안 미지급 상태가 사용자에게 보임</li>
+        <li><strong>요청 처리 전체에 트랜잭션 걸기 (당시 시도)</strong>&nbsp;— 근거에 적은 동시 요청 500 오류가 났음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>원장 쓰기까지 트랜잭션에 들어가서, 원장이 느려지면 미션 진행 행의 잠금도 그만큼 길어집니다.</dd>
+      <dt>다시 선택한다면</dt><dd>원장이 같은 DB인지 원격인지 먼저 정한 뒤 지급 경계를 설계하려고 합니다. 처음 3단계 구조는 원장이 다른 서비스라는 전제로 설계했는데, 전제가 바뀌기 전까지 재처리 배치가 없었습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 비멱등 발송은 재시도하지 않고, 결과 불명은 같은 거래 ID 조회로만 확정한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>상품권 발송 대행사 API는 호출마다 선불 잔액이 차감되고, 테스트 환경이 없으며, 멱등 키를 받지 않습니다. 응답 코드가 상위&nbsp;· 상세 두 단계라서 상위 코드는 성공인데 상세 코드는 실패(잔액은 차감됐지만 발급되지 않음)&#8288;인 응답도 있습니다.</dd>
+      <dt class="key">선택</dt><dd><ul>
+        <li>시도마다 거래 ID를 원장에 먼저 커밋한 뒤 호출합니다.</li>
+        <li>타임아웃&nbsp;· 전송 오류는 결과 불명으로 두고 재전송하지 않습니다. 재조회 배치가 같은 거래 ID로 조회해 확정합니다.</li>
+        <li>업체가 발급하지 않았다고 확정한 일반 오류만 새 거래 ID로 한&nbsp;번 더 보냅니다.</li>
+      </ul></dd>
+      <dt class="key">근거</dt><dd>규격에는 응답을 못 받으면 같은 거래 ID로 취소하라고 정해져 있어서, 호출 전에 거래 ID가 우리 DB에 있어야 했습니다. 멱등 키가 없어서 재전송하면 한&nbsp;번 더 발급&nbsp;· 차감되고, 테스트 환경이 없어 실수가 곧 운영 비용입니다. 그래서 불확실한 경우는 모두 재전송하지 않기로 정했습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>지수 백오프 재시도 (돌아보면)</strong>&nbsp;— 멱등하지 않은 호출이라 재시도가 곧 이중 발송&nbsp;· 이중 차감임</li>
+        <li><strong>호출을 DB 트랜잭션 안에서 (돌아보면)</strong>&nbsp;— 읽기 타임아웃만큼 커넥션을 점유하고, 롤백되면 거래 ID까지 사라져 차감된 금액을 조회&nbsp;· 취소할 수 없음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>결과 불명 건은 재조회 주기와 10분 유예(사례&nbsp;3)&#8288;만큼 확정이 늦어집니다.</dd>
+      <dt>다시 선택한다면</dt><dd>대행사가 멱등 키를 지원한다면 같은 키로 재시도하는 단순한 구조로 전환하고, 그 전까지는 확인 전에 재전송하지 않는 방식을 유지하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 동시 요청 중 충돌한 쪽은 오류 대신 먼저 저장된 결과로 응답한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>본인인증 플랫폼의 결과 조회 API입니다. 호출 서비스의 재시도로 같은 세션의 결과 조회 요청이 동시에 오면, 저장 시 충돌한 쪽의 낙관적 락 예외가 그대로 5xx로 나갔습니다. 이미 성공한 인증을 실패로 받을 수 있었고, 운영 배포 전에 수정했습니다.</dd>
+      <dt class="key">선택</dt><dd>세션에 <code>@Version</code> 낙관적 락과 상태 전이 가드(이미 끝난 세션은 다시 끝내지 못함)&#8288;를 두고, 외부 조회는 트랜잭션 밖에서 합니다. 충돌한 쪽은 세션을 다시 읽어 먼저 저장된 결과를 그대로 반환하고, 이미 완료된 세션은 외부를 다시 조회하지 않습니다.</dd>
+      <dt class="key">근거</dt><dd>충돌한 요청은 실패가 아니라 다른 요청이 같은 처리를 먼저 끝낸 중복입니다. 플랫폼은 처음부터 같은 세션의 결과 조회를 멱등하게 응답하기로 정했고, 저장만 짧은 트랜잭션이라 다시 읽는 비용도 적습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>세션 행 비관적 락 (돌아보면)</strong>&nbsp;— 외부 조회를 락 안에 넣어야 해서, 신용평가사 응답 시간 동안 락과 커넥션을 점유함</li>
+        <li><strong>충돌한 쪽에 409 반환 (돌아보면)</strong>&nbsp;— 호출 서비스가 다시 조회해야 하는데, 그 결과는 어차피 먼저 저장된 결과와 같음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>경쟁 상황에서는 외부 조회가 두&nbsp;번 발생할 수 있습니다. 호출 횟수에 비용이 붙는 API였다면 맞지 않는 선택입니다.</dd>
+      <dt>다시 선택한다면</dt><dd>같은 선택을 하겠습니다. 경쟁이 드문 경로라, 외부 조회가 가끔 두&nbsp;번 일어나는 비용보다 락과 커넥션을 짧게 잡는 이점이 큽니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 상품권 발송 실패 건의 관리자 재발송을 QA 하던 중, 늦게 반영된 이전 시도 결과가 재발송 상품 정보를 덮어씀</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>공통 발송 플랫폼을 혼자 만들고, 발송에 실패한 건을 관리자가 다시 보내는 기능을 QA 하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>발송에 실패한 건을 관리자가 <strong>다른 상품으로</strong> 재발송했는데, 이전 시도의 결과가 늦게 반영되면서 확정된 상품 정보가 이전 상품으로 덮어써졌습니다. 그대로 두었다면 실제 발송한 것과 다른 상품이 화면에 표시됐을 것입니다.</dd>
+      <dt class="key">원인</dt><dd>결과를 반영하는 코드가 스냅샷의 순서를 확인하지 않고, 도착한 순서대로 상품 정보를 덮어썼습니다.</dd>
+      <dt class="key">해결</dt><dd>결과 스냅샷에 시도 번호를 담고, 저장된 시도 번호보다 작은 스냅샷은 상품 정보 반영을 건너뛰게 했습니다. 같은 결과가 두&nbsp;번 오는 경우뿐 아니라, 이전 결과가 늦게 도착하는 경우까지 다루도록 규칙을 정한 것입니다.</dd>
+      <dt class="key">재발 방지</dt><dd>"A 실패&nbsp;→ B 재발송&nbsp;→ A 시점 스냅샷 도착&nbsp;→ B 유지" 흐름을 테스트로 고정했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 공유하기 미션을 성능 점검하던 중, 동시에 들어온 공유 콜백 중 일부가 기록되지 않는 위험을 찾음</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>주간 이벤트의 공유하기 미션은 같은 회차&nbsp;· 사용자&nbsp;· 대상의 공유를 유니크 키로 막는 중복 판정 테이블과 주간 상한을 둡니다. 이 미션을 성능 점검하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>여러 대화방에 한&nbsp;번에 공유하면 공유 완료 콜백이 거의 동시에 들어옵니다. 그중 일부는 인정되지 않았고 기록도 남지 않았습니다. 주간 상한을 넘겨 인정될 위험도 있었습니다. 메신저는 콜백을 재전송하지 않아서, 기록되지 않은 공유는 다시 인정받을 방법이 없었습니다.</dd>
+      <dt class="key">원인</dt><dd>판정이 트랜잭션 밖이라 동시 콜백이 같은 상태를 보고 둘 다 인정하는 것으로 판정했고, 기록 단계에서 유니크 키나 <code>@Version</code>으로 충돌했습니다. 충돌을 처리하는 경로가 예외를 무시해 기록이 남지 않았습니다. 상한은 DB 제약이 없어 충돌 없이 넘을 수 있었습니다.</dd>
+      <dt class="key">해결</dt><dd>충돌을 잡으면 <strong>커밋된 상태를 다시 읽어 판정부터 다시</strong> 하고, 상한 초과도 같은 예외로 롤백해 재판정으로 보냅니다. 재시도는 기록 트랜잭션 밖에 둡니다. 안에서 잡으면 트랜잭션이 롤백 전용으로 표시돼 커밋할 때 다시 예외가 발생하고, 앞선 커밋도 보이지 않습니다. 회원마다 잠금용 행을 두는 안도 검토했지만, 유니크 키와 <code>@Version</code>이 이미 충돌을 빠짐없이 잡고 있어서 예외를 무시하는 처리만 수정했습니다. 동시 콜백을 실제로 겹치게 하는 동시성 통합 테스트로 정상 인정&nbsp;· 같은 방 중복&nbsp;· 상한 초과 판정을 확인했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 상품권 결과 확정 규칙을 설계 검토하던 중, 타임아웃 직후 조회 응답으로 실패를 확정하면 이중 발송될 위험을 찾음</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>결과를 모르는 발송은 재전송하지 않고, 재조회 배치가 같은 거래 ID로 조회해 확정하는 규칙(결정&nbsp;2)&#8288;을 설계 검토하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>발송 호출이 읽기 타임아웃으로 끝난 직후 조회하면, 대행사가 아직 발행 중인데도 발행되지 않았다고 응답할 수 있습니다. 이 답으로 실패를 확정하면 관리자 재발송으로 2장이 나갑니다.</dd>
+      <dt class="key">원인</dt><dd>아직 발행 중인 것과 발행되지 않은 것이 조회 응답으로 구별되지 않는데, 결과 확정 규칙이 조회 시점을 보지 않았습니다.</dd>
+      <dt class="key">해결</dt><dd>결과 불명이 된 뒤 10분 안에는 발행을 확인한 응답만 반영하고 발행되지 않았다는 응답은 반영하지 않습니다. 이 기간에는 관리자가 수동 재발송을 요청해도 실행하지 않습니다. 결과 불명이 된 시각을 모르면 유예 기간 안으로 간주합니다. 10분은 대행사가 보장한 값이 아니라 기존 미결 거래 정리 배치의 기준을 따른 값이라, 대행사 처리 지연이 이보다 길어지면 위험이 남습니다. 재조회 처리기 테스트로 유예 경계와, 유예 안에 발행되지 않았다는 응답이 와도 상태가 바뀌지 않는 것을 확인했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>되돌릴 수 없는 외부 호출 전에는 거래 ID와 상태를 먼저 커밋합니다.</summary><p>상품권 발송은 호출마다 비용이 나가고 멱등 키도 받지 않았습니다. 거래 ID를 먼저 커밋해 두어서, 타임아웃이 나도 같은 ID로 조회하거나 취소할 수 있었습니다.</p></details>
+    <details><summary>타임아웃은 실패가 아니라 결과 불명으로 다룹니다.</summary><p>결과를 모르는 비멱등 발송은 재전송하지 않고 조회로 확정했습니다. 사례&nbsp;3처럼 타임아웃 직후에는 조회 응답조차 믿을 수 없어서, 10분 유예 안에 발행되지 않았다는 답은 반영하지 않습니다.</p></details>
+    <details><summary>트랜잭션 범위를 넓히면 동시 요청의 멱등성이 깨질 수 있습니다.</summary><p>결정&nbsp;1에서 앞단 조회까지 트랜잭션에 넣자, 스냅샷이 잠금보다 먼저 잡혀 뒤 요청이 같은 키를 다시 넣었습니다. 첫 읽기를 잠금 읽기로 두도록 범위를 좁혀 해결했습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://datatracker.ietf.org/doc/html/rfc9110#name-idempotent-methods">RFC 9110 HTTP Semantics&nbsp;— Idempotent Methods</a>&nbsp;— 같은 요청을 여러 번 보내도 서버에 의도한 효과가 한&nbsp;번과 같으면 멱등이고, <code>PUT</code>&nbsp;· <code>DELETE</code>와 안전한 메서드가 멱등이라는 정의를 확인했습니다.</li>
+    <li><a href="https://dev.mysql.com/doc/refman/8.0/en/innodb-consistent-read.html">MySQL 8.0 Reference Manual&nbsp;— Consistent Nonlocking Reads</a>&nbsp;— REPEATABLE READ에서 같은 트랜잭션의 일반 읽기가 첫 읽기 때 만든 스냅샷을 계속 본다는 동작을 확인했습니다.</li>
+    <li><a href="https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html">MySQL 8.0 Reference Manual&nbsp;— Locking Reads</a>&nbsp;— <code class="nws">SELECT ... FOR UPDATE</code> 같은 잠금 읽기가 스냅샷이 아니라 최신 커밋 값을 읽는다는 동작을 확인했습니다.</li>
+    <li><a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html">Spring Framework Reference&nbsp;— Transaction Propagation</a>&nbsp;— 참여한 안쪽 범위가 rollback-only를 표시하면 바깥 커밋 시점에 <code>UnexpectedRollbackException</code>이 난다는 동작을 확인했습니다.</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="미니게임-보상-한-번만-지급.html"><span class="t">미니게임 보상 지급 설계&nbsp;— 서버 발급 게임과 잠금 행으로 재전송&nbsp;· 동시 요청에도 한&nbsp;번만 지급</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Idempotency, Kotlin</span></a></li>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html"><span class="t">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기&nbsp;— upsert 대입 순서와 분산 락 행 재사용</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin</span></a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html"><span class="t">대량 데이터 이관과 스키마 동기화&nbsp;— 재실행 가능한 JDBC 배치 이관과 전제조건 확인 SQL</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.02&nbsp;– 2026.05&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Idempotency</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="미니게임-보상-한-번만-지급.html"><span class="dir">← 이전 글</span><strong>미니게임 보상 지급 설계</strong></a><a class="next" href="InnoDB-갭-락-데드락.html"><span class="dir">다음 글 →</span><strong>없는 행을 잠그면 생기는 MySQL 데드락</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a><a href="../projects/weekly-event.html">이 글과 이어지는 프로젝트 →</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

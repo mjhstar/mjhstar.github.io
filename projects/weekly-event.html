@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주간 응모 이벤트 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="주간 응모 이벤트에서 미션 판정과 응모권 지급 연동, 회차별 기록 API, 동시 요청에도 한 번만 지급하는 미니게임 서버를 만든 프로젝트입니다.">
+<meta property="og:title" content="주간 응모 이벤트 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="주간 응모 이벤트에서 미션 판정과 응모권 지급 연동, 회차별 기록 API, 동시 요청에도 한 번만 지급하는 미니게임 서버를 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">위클리카</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">데이터베이스&nbsp;· 동시성</p>
+    <h1>위클리카<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>미션 판정&nbsp;· 응모권 지급 연동&nbsp;· 회차별 기록&nbsp;· 미니게임 서버</span></h1>
+    <p class="lead">사용자가 미션을 하면 응모권을 받고 회차마다 차량 당첨자를 추첨하는 위클리카에서 미션 파트와 회차별 기록 API, 크리스마스 미니게임 서버를 맡았습니다. 서로 다른 회원 사이에 발생하던 데드락을 수정했고, 미니게임 결과가 두&nbsp;번 와도 응모권이 한&nbsp;번만 지급되게 했습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2026.07&nbsp;– 2026.12</dd></div>
+      <div><dt>역할</dt><dd>참여&nbsp;— 미션 파트 설계&nbsp;· 구현과 기획 문서 재구성, 회차별 기록&nbsp;· 공유&nbsp;· 인증 같은 주변 기능, 미니게임 서버&nbsp;(백엔드&nbsp;3명)</dd></div>
+      <div><dt>기술</dt><dd>Kotlin&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· MySQL</dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>위클리카는 중고차 거래 서비스 앱에서 사용자가 출석이나 차량 구경 같은 미션을 하면 응모권을 받고, 회차마다 차량 당첨자를 추첨하는 이벤트입니다. 보상이 걸린 기능이라 요청이 재시도되거나 동시에 와도 응모권은 한&nbsp;번만 지급돼야 했습니다.</p>
+      <p>백엔드&nbsp;3명이 나눠서 개발했고, 저는 미션 파트의 기획 문서 정리부터 설계&nbsp;· 구현과 회차별 기록&nbsp;· 공유&nbsp;· 인증 같은 주변 기능, 크리스마스 미니게임 서버를 맡았습니다. 응모권 원장(응모권 지급&nbsp;· 사용 내역을 한 건씩 남기는 기록)&#8288;과 회차&nbsp;· 추첨은 제가 맡은 부분이 아닙니다.</p>
+    </section>
+
+    <section aria-labelledby="p-flow">
+      <h2 id="p-flow">업무 진행</h2>
+      <ul>
+        <li>기획 문서와 화면 시안이 서로 어긋나고 정책도 정해지지 않은 채 설계를 시작해야 해서, 기획 문서&nbsp;· 시안&nbsp;· 이슈를 대조해 정책서와 기능 명세를 다시 정리하고 충돌하는 항목은 따로 표로 만들었습니다.</li>
+        <li>미션 9종을 미션마다 정책&nbsp;· 기능 명세&nbsp;· DB&nbsp;· API 문서로 나눠 설계했습니다.</li>
+        <li>화면 개발을 먼저 시작할 수 있게 더미 API로 응답 형식을 정한 뒤 실제 구현으로 바꿨습니다. 응답은 미션 진행과 응모권을 나누고, 이번 주에 받을 수 있는 수&nbsp;· 지금 받으면 받는 수&nbsp;· 이미 받은 수를 서버가 계산해 내려 주게 했습니다.</li>
+        <li>미션 9종의 처음부터 끝까지를 실제 DB로 검증하는 테스트 24개를 추가해 동시성 결함 2건을 찾았고, 프론트&nbsp;· QA가 사용할 테스트 콘솔과 안드로이드 테스트 앱을 만들어 실제 기기에서 확인했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>서로 다른 회원이 차량 구경 미션을 동시에 시작하면 데드락이 발생함</h3>
+        <dl>
+          <dt>원인</dt><dd>같은 회원의 요청을 순서대로 처리하려고 차량 구경 기록을 생성할 때 회원&nbsp;· 일자 범위를 잠갔습니다. 그런데 갭 락(인덱스의 빈 구간까지 잠그는 락)&#8288;이 인덱스에서 인접한 다른 회원의 빈 구간까지 잠갔습니다. 성능 점검을 하다가 발견한 문제입니다.</dd>
+          <dt>해결</dt><dd>제가 회원별 잠금 행을 하나 두고 그 행만 잠그도록 변경했습니다. 기록을 읽을 때는 READ COMMITTED 격리 수준에서 조건에 맞는 행만 잠그도록 했습니다.</dd>
+          <dt>결과</dt><dd>수정 전에는 로컬 MySQL에서 신규 회원&nbsp;350명이 동시에 첫 기록을 생성하면 데드락이 42건 발생했고, 한&nbsp;번 재시도한 뒤에도 5건이 실패했습니다. 수정 후에는 같은&nbsp;350명 테스트를 다시 하지 않았고, 인덱스에서 인접한 신규 회원이 동시에 요청하는 경우를 통합 테스트로 재현해 데드락 없이 모두 성공하는 것을 확인했습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>미니게임 결과가 재전송되거나 두 기기에서 동시에 오면 응모권이 두&nbsp;번 지급될 수 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>게임 결과에 따라 응모권을 지급하는데, 앱이 보낸 결과를 그대로 믿으면 같은 결과가 두&nbsp;번 처리되거나 값이 조작될 수 있었습니다.</dd>
+          <dt>해결</dt><dd>제가 게임을 시작할 때 서버가 게임 ID를 발급하고, 앱은 플레이 기록만 보내도록 했습니다. 응모권 수는 서버가 규칙대로 다시 계산합니다. 같은 사람의 같은 게임은 잠금 행 하나로 순서대로 처리하고, 원장에는 게임 ID로 중복 방지 키를 두어 이미 처리된 게임에는 저장된 결과를 반환합니다.</dd>
+          <dt>결과</dt><dd>실제 MySQL로 테스트했을 때 같은 게임 결과 2건을 동시에 보내도 원장에 1건만 남았고, 동시 요청 테스트 12개에서 이중 지급은 0건이었습니다. 서버의 응모권 계산도 정책과 오늘&nbsp;· 이벤트에 남은 응모권 수로 만든 입력 조합 2,052가지를, 따로 만든 계산 결과와 대조해 모두 일치하는 것을 확인했습니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>미션 목록과 상태 판정(수행 가능&nbsp;· 보상 대기&nbsp;· 완료), 연속 출석 보너스, 운영자가 회원 대신 미션을 완료 처리하는 어드민 기능, 출석 독려 푸시 배치를 구현했습니다.</li>
+        <li>추첨 결과 공개 화면 시안을 먼저 만들어서 제안했고, 범위를 줄인 1차안으로 회차별 기록&nbsp;· 통계 API를 구현했습니다.</li>
+        <li>메신저 공유 콜백&nbsp;· 휴대폰 인증&nbsp;· 약관 동의 API를 구현했습니다. 여러 채팅방에 한&nbsp;번에 공유하면 거의 동시에 온 콜백끼리 충돌해서 1건의 기록이 사라졌고, 메신저는 콜백을 재전송하지 않습니다. 충돌이 발생하면 커밋된 상태로 처음부터 다시 판정하도록 수정했습니다.</li>
+        <li>미니게임에서 서버가 정해야 할 부분 11가지를 제 의견과 함께 기획팀에 먼저 물어봤고, 모두 그대로 반영됐습니다. 게임 3종의 서버 쪽 게임 규칙&nbsp;· 응모권 계산&nbsp;· API&nbsp;· 어드민 설정을 구현했습니다.</li>
+        <li>미션과 응모의 자격 판정을 휴대폰 번호 보유와 필수 약관 동의 기준으로 정리하고, 남은 결함 3건과 정해야 할 것 4건을 회원&nbsp;· 화면 파트에 전달했고, 다음 날 정책이 확정됐습니다.</li>
+        <li>운영자가 미션별 지급 수량과 지급 주기(주&nbsp;· 회차)&#8288;를 다음 회차부터 변경할 수 있는 정책 어드민 API를 구현했습니다. 아직 운영에는 반영되지 않았습니다.</li>
+        <li>메인 화면 개편과 응모권을 더 모을 수 있는 게임 요소(내 차 키우기&nbsp;· 미니게임)&#8288;를 시안과 화면 목업으로 먼저 만들어 기획&nbsp;· 디자인에 제안했습니다. 미니게임은 기획 논의를 거쳐 크리스마스 게임 3종으로 진행됐습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-decisions">
+      <h2 id="p-decisions">설계 결정</h2>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;1</span> 미션 파트는 응모권 원장을 직접 다루지 않음</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>응모권 원장은 제 파트 밖이었고, 미션 요청은 재시도될 수 있습니다.</dd>
+          <dt class="key">선택</dt><dd>원장 파트와 지급 메서드를 미리 협의해 두고, 제가 맡은 미션 쪽은 그 메서드만 호출하면서 멱등 키(같은 요청을 한&nbsp;번만 처리하게 하는 키)&#8288;를 반드시 채우도록 했습니다. 미션을 재시도해도 응모권은 한&nbsp;번만 지급됩니다.</dd>
+          <dt>감수한 것</dt><dd>지급 방식이 바뀔 때마다 두 파트가 오류 코드와 응답 형식을 함께 맞춰야 합니다.</dd>
+        </dl>
+      </details>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;2</span> 화면 문구는 클라이언트가, 판정과 상태는 서버가</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>미션 화면의 문구와 미션 판정을 어느 쪽이 맡을지 정해야 했습니다.</dd>
+          <dt class="key">선택</dt><dd>문구와 행동 유도는 클라이언트가, 판정과 상태는 서버가 맡자고 제가 요청했고, 서버는 이 기준으로 개발했습니다. 오래된 화면에서 온 요청도 보낸 값 대신 서버의 현재 상태로 다시 판정합니다.</dd>
+          <dt class="key">근거</dt><dd>서버가 문구까지 내려 주면 화면을 변경할 때마다 서버를 배포해야 합니다. 판정을 클라이언트로 옮기면 보상 검증이 약해집니다.</dd>
+        </dl>
+      </details>
+    </section>
+
+    
+
+<!-- build:project-posts -->
+    <section aria-labelledby="p-posts">
+      <h2 id="p-posts">관련 글</h2>
+      <ul class="post-list">
+        <li><a href="../blog/멱등성-설계.html"><span class="t">멱등성 설계&nbsp;— 보상 지급&#8288;·<wbr>상품권 발송&#8288;·<wbr>외부 API에서 중복 요청을 한&nbsp;번만 처리하기</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.05&nbsp;– 2026.12</span></a></li>
+        <li><a href="../blog/InnoDB-갭-락-데드락.html"><span class="t">없는 행을 잠그면 생기는 MySQL 데드락&nbsp;— 동시 첫 요청 25건 중 20건이 실패하던 문제를 고친 과정</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.08&nbsp;– 2026.11</span></a></li>
+      </ul>
+    </section>
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="car-selling-migration.html"><span class="dir">← 이전 프로젝트</span><strong>내차팔기 경매 이관</strong></a>
+      <a class="next" href="backend-rebuild.html"><span class="dir">다음 프로젝트 →</span><strong>백엔드 재구축</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

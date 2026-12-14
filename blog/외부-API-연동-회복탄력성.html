@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API 연동 회복탄력성 · 기술 노트</title>
+<meta name="description" content="게이트웨이보다 짧은 타임아웃, 라이브러리 없이 만든 서킷 브레이커와 벌크헤드, 외부 오류 분류, 세션 검증을 확인하지 못할 때의 fail-open 기준까지 외부 API 연동에서 장애에 대비한 기록입니다.">
+<meta property="og:title" content="API 연동 회복탄력성">
+<meta property="og:description" content="게이트웨이보다 짧은 타임아웃, 라이브러리 없이 만든 서킷 브레이커와 벌크헤드, 외부 오류 분류, 세션 검증을 확인하지 못할 때의 fail-open 기준까지 외부 API 연동에서 장애에 대비한 기록입니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li class="is-open"><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a><ul>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체</a></li>
+      <li><a href="외부-API-연동-회복탄력성.html" aria-current="page">외부&#8288;·<wbr>내부 API 연동 장애 대응</a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html">서비스 간 이벤트 전달</a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html">클라우드&nbsp;· 단지 서버 통신 구조 개선</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=distributed">분산 시스템</a><span class="period"><span class="k">작업 기간</span> 2026.05&nbsp;– 2026.11</span><span class="ctx">중고차 거래 플랫폼</span></p>
+  <h1>외부&#8288;·<wbr>내부 API 연동 장애 대응</h1>
+  <p class="post-sub">타임아웃 순서, 서킷 브레이커&#8288;·<wbr>벌크헤드, 오류 분류, 세션 검증 fail-&#8288;open</p>
+  <ul class="tags"><li>Timeout</li><li>Circuit Breaker</li><li>Bulkhead</li><li>Error Classification</li><li>Fail-&#8288;open</li><li>Graceful Degradation</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 외부 시스템 연동이 많은 서비스</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">제가 일한 중고차 거래 서비스의 외부 시스템 연동과 내부 서비스 사이의 HTTP 호출을 다루며, 상대 시스템이 느려지거나 멈췄을 때 겪은 문제와 해결 과정을 정리했습니다. 이 서비스는 아래 외부 시스템과 연결되어 있고, 서비스 분리 이후에는 내부 서비스끼리도 HTTP로 서로를 호출합니다.</p>
+  <ul>
+    <li>공공 차량정보 시스템</li>
+    <li>보험 이력 조회 기관</li>
+    <li>신용평가사 본인확인</li>
+    <li>PG사와 여러 제휴사</li>
+  </ul>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li class="is-open"><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a><ul>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체</a></li>
+      <li><a href="외부-API-연동-회복탄력성.html" aria-current="page">외부&#8288;·<wbr>내부 API 연동 장애 대응</a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html">서비스 간 이벤트 전달</a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html">클라우드&nbsp;· 단지 서버 통신 구조 개선</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 외부 시스템 연동이 많은 서비스<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>제가 맡은 영역은 외부 시스템 없이는 동작하지 않는 기능이 대부분이었습니다. 차량 등록, 차량 판매 경매와 수수료 결제(가상계좌), 연장 보증 서비스의 제휴사 API, 본인인증 플랫폼이 그렇습니다. 처음에는 기존 Spring(Java) 백엔드에서, 서비스 분리 이후에는 새로 구축한 Kotlin 백엔드에서 일했습니다. 이 글은 서비스 분리 뒤 새 백엔드에서 정한 장애 대응 설계를 중심으로 다룹니다. 그 전에 기존 백엔드에서 한 일은 그 절에 따로 표시했습니다.</p>
+  <p>새 백엔드에는 앱&nbsp;· 웹 요청을 처음 받는 <strong>엣지 서비스</strong>(여러 내부 서비스를 모아 앱&nbsp;· 웹에 맞는 응답을 만드는 서비스)&#8288;가 있습니다. 이 서비스가 요청을 처리하면서 회원 서비스 같은 내부 서비스를 원격 호출합니다. 내부 호출도 로드밸런서와 게이트웨이를 거칩니다.</p>
+  <p>이런 구조에서 겪은 장애는 크게 2가지였습니다. 상대가 완전히 멈출 때보다 <strong>느려질 때</strong> 피해가 컸고, 실패 자체보다 실패 원인을 우리가 판단하지 못할 때 대응이 늦어졌습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>타임아웃 예산</h3>
+  <p>요청 하나가 클라이언트&nbsp;→ 게이트웨이&nbsp;→ 우리 서버&nbsp;→ 외부 API를 거친다면, 각 구간의 타임아웃은 <strong>안쪽으로 갈수록 짧아야</strong> 합니다. 바깥 구간이 먼저 끊으면 안쪽 구간은 아무도 기다리지 않는 응답을 만드느라 자원을 계속 사용합니다. 그리고 우리는 상대의 오류 대신 중간 장비의 오류 페이지를 받습니다. 재시도를 한다면 그 시간도 전체 예산 안에 들어가야 합니다.</p>
+  <h3>서킷 브레이커와 벌크헤드</h3>
+  <ul>
+    <li><strong>서킷 브레이커</strong>는 <em>실패</em>에 반응합니다. 연속 실패가 기준을 넘으면 열림(OPEN) 상태가 되어, 일정 시간 호출 자체를 하지 않고 즉시 실패시킵니다. 시간이 지나면 반열림(HALF-&#8288;OPEN) 상태에서 테스트 호출을 보내 복구됐는지 확인합니다.</li>
+    <li><strong>벌크헤드</strong>는 <em>동시성</em>을 제한합니다. 상대가 멈추지 않고 느리기만 하면 서킷은 열리지 않지만, 그동안 요청 스레드가 전부 그 호출을 기다리느라 묶입니다. 한 대상에 동시에 보낼 수 있는 호출 수를 세마포어로 제한하면, 의존 서비스 하나가 느려질 때 관계없는 API까지 느려지는 것을 막을 수 있습니다.</li>
+  </ul>
+  <h3>Fail-open과 fail-&#8288;closed</h3>
+  <p>상대 서비스에 장애가 났을 때 요청을 통과시킬지(fail-&#8288;open), 막을지(fail-&#8288;closed)&#8288;는 호출 지점마다 따로 정합니다. 같은 Redis를 사용하더라도 틀렸을 때의 손해가 지점마다 다르기 때문입니다. 비용 통제용 한도처럼 틀려도 손해가 적은 것은 열어 두고 알림을 보내고, 보상 지급처럼 틀리면 원복하기 어려운 것은 닫아 둡니다.</p>
+  <h3>오류 분류</h3>
+  <p>외부 오류는 3가지로 구분했습니다. 오류 종류를 구분해야 클라이언트와 사용자가 다음에 무엇을 할지 정할 수 있습니다.</p>
+  <ol>
+    <li><strong>일시 오류</strong>&nbsp;— 타임아웃, 네트워크 오류, 5xx, 429. 재시도하면 성공할 수 있습니다.</li>
+    <li><strong>영구 오류</strong>&nbsp;— 4xx, 검증 실패. 재시도해도 결과가 같습니다.</li>
+    <li><strong>미완료</strong>&nbsp;— 외부 절차가 아직 끝나지 않은 상태. 잠시 뒤 다시 조회해야 합니다.</li>
+  </ol>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <h3>1. 읽기 타임아웃을 게이트웨이보다 짧게, 504 HTML 본문도 상태 코드로 분류</h3>
+  <p>타임아웃 순서 문제는 서비스를 분리하기 전에 먼저 겪었습니다. 기존 Spring 백엔드에서 외부 정보 조회를 담당하는 내부 서비스를 호출할 때, 그 조회의 읽기 타임아웃을 중간 게이트웨이(30초)&#8288;보다 짧은 <strong>25초</strong>로 내렸습니다. 우리가 먼저 연결을 끊어야 타임아웃임을 알고 사용자에게 지연 안내를 할 수 있습니다. 에러 디코더는 JSON이 아닌 본문도 상태 코드로 분류하게 했습니다(사례&nbsp;1).</p>
+  <p class="code-caption">의사 코드&nbsp;— 원격 호출 오류 처리기: JSON이 아닌 오류 본문을 상태 코드로 분류</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">오류 응답 본문 읽기
+</span><span class="ln">우리 오류 형식(JSON)으로 해석 시도
+</span><span class="ln">해석되고 오류 코드가 들어 있으면 → 그 코드를 그대로 예외로 변환
+</span><span class="ln">아니면
+</span><span class="ln" style="--i:2">  (상대 서버가 아니라 게이트웨이 · LB 같은 중간 장비가
+</span><span class="ln" style="--i:3">   응답했을 가능성이 큼)
+</span><span class="ln" style="--i:2">  상태 코드와 본문 앞부분만 오류 로그로 남김
+</span><span class="ln" style="--i:4">    (HTML 때문에 로그가 길어지지 않게)
+</span><span class="ln" style="--i:2">  상태 코드로 분류
+</span><span class="ln" style="--i:4">    504 · 408 → 외부 타임아웃
+</span><span class="ln" style="--i:4">    그 밖 5xx → 외부 서버 오류
+</span><span class="ln" style="--i:4">    나머지 → 잘못된 요청</span></code></pre>
+  <p>새 백엔드에서는 이 경험을 공통 클라이언트 설정에 반영했습니다. 기본은 연결 5초&nbsp;· 읽기 15초로 짧게 두고, 공공 시스템을 거치는 느린 조회만 타임아웃이 긴 별도 프로필을 사용하도록 했습니다. 내부 호출의 커넥션 리셋이나 타임아웃은 일반 500 대신 <strong>503</strong>으로 매핑해, 호출한 쪽이 "재시도 가능한 일시 장애"로 판단할 수 있게 했습니다.</p>
+
+  <h3>2. 서킷 브레이커와 동시성 제한</h3>
+  <p>엣지 서비스는 요청마다 회원 서비스를 원격 호출해 세션을 검증합니다. 회원 서비스가 느려졌을 때 관계없는 API까지 느려지는 것을 측정으로 확인한 뒤(사례&nbsp;2), 라이브러리를 도입하는 대신 필요한 만큼만 직접 구현했습니다.</p>
+  <p>연속 실패 기반 서킷 브레이커는 5xx&nbsp;· 429&nbsp;· 전송 오류만 실패로 집계합니다. 4xx는 요청이 잘못된 것이지 상대 서비스의 장애가 아니라서 집계하지 않습니다. 반열림 상태에서는 <strong>요청 하나만</strong> 테스트 호출로 보냅니다. 열림 상태의 만료 시각을 원자적으로 바꾸는 데(CAS) 성공한 요청 하나만 통과시키는 방식입니다.</p>
+  <p>반열림 상태에서 모든 요청을 보내면, 상대가 아직 복구되지 않았을 때 그 요청들이 전부 타임아웃까지 기다립니다. 그러면 브레이커의 의미가 없어진다는 것도 실험으로 확인했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 서킷 브레이커: 연속 실패로 열고, 반열림 상태에서는 한 요청만 테스트</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">요청 허용 여부 판단
+</span><span class="ln" style="--i:2">  닫힘(CLOSED)이면 → 허용
+</span><span class="ln" style="--i:2">  열림(OPEN) 유지 시각이 아직 안 지났으면 → 즉시 거절
+</span><span class="ln" style="--i:2">  시각이 지났으면 (<span class="nw">HALF-OPEN</span>)
+</span><span class="ln" style="--i:4">    열림 만료 시각을 CAS로 연장하는 데 성공한 요청 하나만
+</span><span class="ln" style="--i:6">      → 테스트 호출로 허용
+</span><span class="ln" style="--i:4">    나머지 → 거절 (다시 OPEN 구간을 봄)
+</span><span class="ln">호출 성공 → 실패 횟수 초기화, 닫힘으로
+</span><span class="ln">호출 실패 (5xx · 429 · 전송 오류만 셈, 4xx는 세지 않음)
+</span><span class="ln" style="--i:2">  연속 실패 횟수 +1
+</span><span class="ln" style="--i:2">  기준 횟수에 닿으면 → 닫힘에서 열림으로 CAS 전환
+</span><span class="ln" style="--i:4">    막 열린 경우에만 로그 한 번</span></code></pre>
+  <p>동시성 제한은 HTTP 클라이언트 인터셉터로 구현했습니다. 허용 수를 넘으면 <strong>기다리지 않고</strong> 즉시 예외를 던집니다. 호출하는 쪽은 이 예외를 타임아웃과 같은 일시 오류로 간주하고, 호출 지점마다 정한 정책을 적용합니다.</p>
+  <p>벌크헤드는 서킷 브레이커 <strong>바깥</strong>에 두었습니다. 그래야 "우리가 과부하라서 거절한 것"이 "상대가 실패한 것"으로 집계되어 서킷을 잘못 여는 일이 없습니다. 거절 로그는 5초에 한 줄로 제한해, 장애 중에 로그가 너무 많이 쌓이지 않게 했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 동시성 제한 인터셉터: 기다리지 않고 바로 거절하는 벌크헤드</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">요청을 보내기 전에 대상별 세마포어 허가를 기다리지 않고 시도
+</span><span class="ln" style="--i:2">  실패하면
+</span><span class="ln" style="--i:4">    → 일정 간격에 한 번만 경고 로그
+</span><span class="ln" style="--i:4">    → 즉시 IOException
+</span><span class="ln" style="--i:6">      (호출한 쪽은 타임아웃과 같은 일시 오류로 보고 자기 정책 적용)
+</span><span class="ln" style="--i:2">  성공하면
+</span><span class="ln" style="--i:4">    → 요청 실행
+</span><span class="ln" style="--i:4">    → 성공 · 실패와 관계없이 끝나면 허가 반납
+</span><span class="ln">감싸는 순서: 벌크헤드 → 서킷 브레이커 → 실제 호출
+</span><span class="ln" style="--i:2">  (우리 쪽 과부하 거절이 상대의 실패로 집계되지 않게)</span></code></pre>
+  <p>회원 서비스가 응답하지 못할 때의 정책은 호출 지점마다 다르게 정했습니다.</p>
+  <ul>
+    <li>세션 검증&nbsp;— 서명과 만료가 맞는 토큰에 한해 fail-&#8288;open. 이 규칙은 2번 변경됐습니다(결정&nbsp;4).</li>
+    <li>주간 이벤트 보상 지급의 자격 확인&nbsp;— fail-&#8288;closed. 확인하지 못하면 지급하지 않습니다.</li>
+    <li>화면에 보여 주는 동의 상태&nbsp;— 확인할 수 없으면 완료되지 않은 것으로 표시합니다.</li>
+  </ul>
+  <p>엣지 서비스가 응답 하나를 만들려고 여러 서비스를 병렬로 호출하는 곳에는, 크기가 고정된 전용 스레드 풀을 사용합니다. 풀이 가득 차면 호출한 스레드가 직접 실행합니다. 같은 풀에 작업을 다시 넣으면 교착 상태(데드락)&#8288;가 생길 수 있어 금지했습니다. 원격 왕복이 두&nbsp;번 이상 직렬로 이어지는 곳에만 적용했습니다.</p>
+  <p>내부 호출이 거치는 로드밸런서가 오래 사용한 커넥션을 끊는 문제는 HTTP 클라이언트를 주기적으로 새로 생성해 교체하는 방식으로 막았습니다. 이 내용은 <a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체 글</a>에 따로 정리했습니다.</p>
+
+  <h3>3. 외부 API 호출을 DB 트랜잭션 밖으로 분리</h3>
+  <p>외부 조회를 하는 서비스의 공개 메서드는 트랜잭션 없이 실행하고, 캐시 조회와 결과 스냅샷 저장만 짧은 트랜잭션으로 분리합니다. 외부 응답을 기다리는 동안 DB 커넥션을 점유하면, 외부 지연이 그대로 커넥션 풀 고갈로 이어지기 때문입니다(사례&nbsp;3).</p>
+  <p>본인인증 플랫폼에서도 같은 원칙으로, 신용평가사 호출은 트랜잭션 밖에서 하고 결과 저장만 짧은 트랜잭션으로 감쌌습니다.</p>
+
+  <h3>4. 외부 오류를 일시&nbsp;· 영구&nbsp;· 미완료로 분류</h3>
+  <p>본인인증 플랫폼은 신용평가사 본인확인 결과를 우리가 직접 조회하는 구조입니다. 오류 종류별 처리는 아래와 같습니다(사례&nbsp;4).</p>
+  <ul>
+    <li>타임아웃&nbsp;· 네트워크 같은 일시 오류는 세션을 끝내지 않고 결과를 기다리는 상태로 두어 재시도할 수 있게 합니다.</li>
+    <li>영구 실패만 실패 상태로 종료합니다.</li>
+    <li>외부에서 사용자가 아직 인증을 마치지 않았다는 응답이 오면, 종료가 아니라 재조회 가능한 상태로 둡니다.</li>
+    <li>유효 시간 경과는 실패와 구분되는 만료 상태로 기록합니다.</li>
+  </ul>
+  <p>종료 사유별로 에러 코드를 구분해서, 프론트엔드가 "잠시 후 다시 조회"와 "처음부터 다시 인증"을 다르게 안내할 수 있게 했습니다.</p>
+
+  <h3>5. 공공 시스템 조회 실패 시 차량 등록 우회 흐름</h3>
+  <p>차량 등록은 공공 차량정보 시스템 조회에 의존하는데, 이 시스템은 정기 점검이나 장애로 멈출 때가 있습니다. 예전에는 조회가 실패하면 차량을 아예 등록할 수 없었습니다. 아래는 이 글의 중심 작업보다 앞서 기존 백엔드와 레거시 서비스에서 수정한 것입니다.</p>
+  <ul>
+    <li><strong>조회 실패 시 수동 입력으로 등록하는 우회 흐름</strong>을 추가하고, 테스트 환경에서 일부러 조회 오류를 발생시켜 검증한 뒤 원복했습니다.</li>
+    <li>레거시 서비스의 딜러 차량 등록은 조회가 실패해도 기본값을 채운 <strong>임시 저장 상태</strong>로 등록되게 했습니다.</li>
+    <li>조회 결과가 아예 없으면 연장 보증 가입 대상에서 제외했습니다.</li>
+  </ul>
+
+  <h3>6. 제휴사가 호출하는 API</h3>
+  <p>이 절도 서비스 분리 전에 한 일입니다. 기존 백엔드의 연장 보증 서비스에는 제휴사(정비 업체, 제휴 앱)&#8288;가 정비 이력을 등록&nbsp;· 취소하고 쿠폰을 검증하는 API가 있습니다. 이 API는 아래 3가지를 기준으로 설계했습니다.</p>
+  <ul>
+    <li><strong>멱등 처리</strong>: 제휴사 쪽의 정비 이력 ID를 키로 "있으면 수정, 없으면 생성"합니다. 제휴사가 타임아웃 뒤 재전송해도 중복이 생기지 않습니다.</li>
+    <li><strong>채널별 인증 + 공통 응답 형식</strong>: 호출자를 채널로 구분하고, 모든 응답을 같은 응답 형식으로 반환합니다.</li>
+    <li><strong>필드 단위 암호화</strong>: 민감 필드는 양쪽이 합의한 방식으로 AES 암호화해 주고받습니다.</li>
+  </ul>
+
+  <h3>7. 가상계좌 입금 통보와 EUC-&#8288;KR</h3>
+  <p>경매 낙찰 후 수수료는 PG사의 가상계좌로 받습니다. 발급 요청에는 PG사가 정한 방식대로 서명을 포함해 요청하고, 입금이 되면 PG사가 우리 서버로 입금 통보 콜백을 호출합니다. 콜백은 아래 순서로 처리합니다.</p>
+  <ol>
+    <li>원문 통보를 먼저 저장</li>
+    <li>주문이 입금 대기 상태인지 검증</li>
+    <li>완료 처리</li>
+    <li>가상계좌를 풀에 반납</li>
+    <li>도메인 이벤트 발행</li>
+  </ol>
+  <p>원문을 먼저 저장해 두면 이후 처리가 실패해도 추적하고 다시 처리할 수 있습니다. 이벤트를 받은 쪽이 경매를 판매 완료로 변경하고 정산 관련 데이터를 만듭니다. 콜백 본문은 EUC-KR이라, 파라미터를 읽기 전에 문자셋을 지정하는 필터를 이 콜백 경로에만 적용합니다. 서블릿 컨테이너는 파라미터를 처음 읽을 때 한&nbsp;번에 디코딩해서, 그 뒤에는 문자셋을 변경해도 소용이 없기 때문입니다(Servlet API 명세).</p>
+  <p class="code-caption">의사 코드&nbsp;— 입금 통보 문자셋 필터: 파라미터를 읽기 전에 EUC-&#8288;KR 지정</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">다른 어떤 필터보다 먼저 실행되도록 등록
+</span><span class="ln">요청이 들어오면
+</span><span class="ln" style="--i:2">  입금 통보 콜백 경로가 아니면 → 그대로 통과
+</span><span class="ln" style="--i:2">  요청 문자셋을 EUC-KR로 지정 (파라미터를 처음 읽기 전에만 효과가 있음)
+</span><span class="ln" style="--i:2">  응답 문자셋은 UTF-8로 지정
+</span><span class="ln" style="--i:2">  다음 필터로 진행</span></code></pre>
+
+  <h3>8. 건당 비용이 드는 조회: 캐시, 티켓, 일일 한도</h3>
+  <p>차량 판매 등록 과정에서는 보험 이력 조회 기관의 사고 이력을 조회하는데, 이 호출은 건당 비용이 듭니다. 이 연동은 기관이 지정한 블록 암호를 요구해서, 공개된 참조 구현을 <strong>수정 없이</strong> 가져오고, Kotlin에서 호출하는 래퍼만 따로 작성했습니다. 직접 다시 구현하면 결과가 한 바이트라도 달라질 수 있어서, 정해 둔 입력&nbsp;· 출력 예시로 결과가 같은지 확인했습니다. 비용을 줄이려고 아래 장치를 두었습니다. 이 장치들은 서비스 분리 전부터 있었고, Redis 장애 처리는 서비스 이관 작업 중에 수정했습니다.</p>
+  <ul>
+    <li>같은 차량을 여러 사용자가 조회하면 5분짜리 결과 캐시를 공유합니다(소유자 확인은 매번 다시 합니다).</li>
+    <li>1단계 조회를 하면 서버가 그 사용자에게만 유효한 5분짜리 <strong>등록 티켓</strong>을 발급하고, 2단계 등록은 티켓 없이 호출할 수 없습니다.</li>
+    <li>사용자별로 하루에 조회할 수 있는 차량 수를 제한합니다. 한도 키는 24시간 뒤가 아니라 <strong>다음 날 자정</strong>에 만료되고, 같은 차량을 다시 조회하는 것은 한도에서 차감하지 않습니다.</li>
+    <li>이 Redis 연산은 모두 <strong>fail-&#8288;open + 알림</strong>입니다(결정&nbsp;3).</li>
+  </ul>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>결정은 4가지였습니다.</p>
+  <ol>
+    <li>타임아웃을 어디에 맞출지</li>
+    <li>느린 의존성을 무엇으로 막을지</li>
+    <li>Redis에 장애가 났을 때 열지 닫을지</li>
+    <li>세션 검증을 확인하지 못할 때 요청을 통과시킬지</li>
+  </ol>
+  <p>대안 끝의 “당시 검토”는 그때 실제로 비교한 것이고, “돌아보면”은 지금 추가한 것입니다.</p>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 외부 조회의 읽기 타임아웃을 게이트웨이(30초)&#8288;보다 짧은 25초로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>서비스를 분리하기 전, 기존 Spring 백엔드가 외부 정보 조회 서비스를 호출하는 경로에 게이트웨이(한도 30초)&#8288;가 있었습니다. 게이트웨이 설정은 우리 코드 밖의 인프라 설정이었고, 우리 클라이언트는 60초, 업스트림은 120초를 기다렸습니다.</dd>
+      <dt class="key">선택</dt><dd>이 조회의 읽기 타임아웃만 25초로 내리고, JSON이 아닌 오류 본문은 상태 코드로 타임아웃과 서버 오류를 나눕니다.</dd>
+      <dt class="key">근거</dt><dd>스테이징 로그에서 게이트웨이가 30,003ms에 504를 반환하는 것을 확인했습니다. 타임아웃 순서가 거꾸로라 느린 조회는 모두 게이트웨이의 HTML 504로 끝났고, 25초 값을 사용하는 곳은 이 조회 하나라서 영향 범위가 좁았습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>게이트웨이 한도 상향(당시 검토)</strong>&nbsp;— 인프라 설정이라 이 변경 범위 밖이었고, 사용자를 30초 넘게 기다리게 하는 것은 해법이 아니라고 판단함</li>
+        <li><strong>60초를 유지하고 HTML 본문 파싱만 보강(돌아보면)</strong>&nbsp;— 504로는 중간 장비가 연결을 끊었다는 것만 알 수 있고, 업스트림의 오류 코드는 여전히 전달되지 않음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>25~30초 사이에 끝났을 조회도 실패로 처리됩니다. 업스트림이 느린 문제는 그대로 남습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>호출 경로별 타임아웃 예산 표(바깥&nbsp;→ 안쪽)&#8288;를 먼저 작성하고 값을 정하려고 합니다. 업스트림이 계속 30초 가까이 걸린다면 "요청 접수&nbsp;→ 결과 조회" 비동기 흐름으로 전환할 생각입니다.</dd>
+    </dl>
+  </details>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 서킷 브레이커와 벌크헤드를 라이브러리 없이 직접 구현</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>엣지 서비스가 요청마다 회원 서비스를 원격 호출해 세션을 검증하고 있었고, 톰캣 요청 스레드는 200개였습니다. 트래픽이 적던 초기에는 벌크헤드를 보류했고, Resilience4j도 빌드에 들어가 있지 않았습니다.</dd>
+      <dt class="key">선택</dt><dd>연속 실패 서킷 브레이커(반열림 상태에서는 요청 하나만 테스트)&#8288;와 세마포어 벌크헤드를 직접 구현하고, 벌크헤드를 브레이커 바깥에 둡니다. 벌크헤드 허용 수는 나중에 세션 검증용과 나머지(로그인&nbsp;· 토큰 갱신)&#8288;용으로 나눴습니다.</dd>
+      <dt class="key">근거</dt><dd><ol>
+        <li>로컬에서 회원 서비스에 1초 지연을 넣자 무관한 API의 느린 쪽 1% 응답 시간(p99)&#8288;이 1.8~2.0초가 됐습니다. 실패가 아니라서 브레이커는 열리지 않았고, 이 측정을 보고 벌크헤드를 도입했습니다.</li>
+        <li>상한을 하나로 두면 회원 서비스 전체가 느릴 때 세션 검증이 상한을 먼저 채워 동시 로그인 30건이 모두 실패했습니다. 허용 수를 나눈 뒤 같은 재현에서 30건이 모두 성공했습니다.</li>
+        <li>필요한 기능이 연속 실패 판정과 단일 테스트 호출뿐이었습니다.</li>
+      </ol></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>Resilience4j</strong>&nbsp;— 실패율&nbsp;· 느린 호출 기준과 메트릭이 있지만, 라이브러리와 설정이 새로 필요했고 이번에 필요한 기능은 훨씬 적었음</li>
+        <li><strong>톰캣 스레드 수 늘리기(돌아보면)</strong>&nbsp;— 대기하는 스레드만 늘고, 느린 서비스에 동시 요청이 더 몰려 상대의 복구가 늦어짐</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>실패율이나 느린 호출 비율 같은 세밀한 기준과 브레이커 상태 메트릭이 없습니다. 벌크헤드 상한은 계산으로 정한 값입니다.</dd>
+      <dt>다시 선택한다면</dt><dd>보호할 대상이 늘거나 서킷 상태를 대시보드로 확인해야 하는 시점이면 Resilience4j로 전환하려고 합니다. 호출별 성공률&nbsp;· 지연 메트릭은 어느 쪽이든 먼저 추가하려고 합니다.</dd>
+    </dl>
+  </details>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 비용 조회 한도의 Redis 장애는 fail-&#8288;open + 알림, 보상 자격은 fail-&#8288;closed</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>건당 비용이 드는 보험 이력 조회의 결과 캐시와 등록 티켓, 사용자별 일일 한도가 모두 Redis에 있었습니다. 서비스 이관 중에 코드를 확인해 보니, Redis에 장애가 발생하면 <strong>비용을 지불한 외부 조회가 끝난 뒤</strong> API가 500을 반환하는 구조였습니다.</dd>
+      <dt class="key">선택</dt><dd>한도 관련 Redis 연산은 모두 fail-&#8288;open(한도는 통과, 캐시 읽기는 없는 것으로, 쓰기는 무시)&#8288;으로 두고, 이렇게 통과시킨 장애는 ERROR 로그와 Slack 알림을 남깁니다. 보상 지급 자격 확인은 fail-closed로 둡니다.</dd>
+      <dt class="key">근거</dt><dd>한도는 보안 경계가 아니라 비용 통제 장치라, 틀려도 사용자에게 불리한 쪽으로 틀리지 않습니다. 반대로 보상은 잘못 지급하면 되돌리기 어렵습니다. fail-&#8288;open 동작과 알림 발송은 각각 테스트로 고정했습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>일괄 fail-&#8288;closed(돌아보면)</strong>&nbsp;— Redis 장애가 곧 차량 판매 등록 불가가 되고, 비용을 지불한 뒤 500이 발생하는 문제가 그대로 남음</li>
+        <li><strong>인스턴스 로컬 메모리로 대체 카운트(돌아보면)</strong>&nbsp;— 인스턴스마다 숫자가 달라 정확하지 않고, 장애 때만 사용하는 코드 경로가 하나 더 생김</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>Redis 장애 동안에는 한도가 풀리므로 알림이 반드시 있어야 합니다. 한도 기록이 읽고&nbsp;→ 추가하고&nbsp;→ 다시 저장하는 방식이라, 같은 사용자가 동시에 차량 2대를 조회하면 한도를 조금 넘을 수 있습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>한도 확인과 적립을 Redis 스크립트 하나에서 집합 연산으로 처리해 원자적으로 만들려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;4</span> 세션 검증을 확인하지 못할 때: 401&nbsp;→ fail-&#8288;open&nbsp;→ 최근 확인된 세션만 통과</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>엣지 서비스는 토큰의 서명과 만료를 직접 검증하고, 로그아웃&nbsp;· 탈퇴로 끊긴 세션인지는 회원 서비스에서 확인합니다. 액세스 토큰의 유효 기간이 길어 이 원격 검증이 끊긴 세션을 막는 사실상 유일한 장치였고, 처음 이관할 때는 기존 동작을 그대로 유지하는 것이 원칙이었습니다.</dd>
+      <dt class="key">선택</dt><dd>규칙을 2번 변경했습니다.<ol><li>처음에는 기존 서비스와 같게 회원 서비스의 5xx는 401, 연결 실패는 통과로 처리했습니다.</li><li>그다음 5xx&nbsp;· 429도 통과(fail-&#8288;open)&#8288;로 변경하고, "유효" 결과 10초 캐시와 서킷 브레이커를 함께 넣었습니다.</li><li>마지막으로 장애 중 통과를 "최근 30분 안에 유효하다고 확인된 세션"으로 좁혔습니다. 기본값은 막지 않고 집계만 하는 "기록만" 모드입니다.</li></ol></dd>
+      <dt class="key">근거</dt><dd><ol>
+        <li>로컬에서 세션 검증이 503을 한&nbsp;번 반환하자 미션 목록&nbsp;· 출석 조회까지 모두 401("다시 로그인해 주세요")&#8288;이 됐습니다. 5xx는 토큰 무효가 아니라 회원 서비스 장애이고, 다시 로그인하는 요청은 장애가 난 회원 서비스로 다시 몰립니다.</li>
+        <li>fail-open으로 바꾼 뒤에는 장애 동안 로그아웃&nbsp;· 탈퇴한 세션도 서명과 만료만 맞으면 통과했습니다. 그래서 실제로 유효하다고 확인된 기록이 있는 세션만 통과하게 했습니다.</li>
+        <li>운영에서 처음 보는 세션이 얼마나 되는지 몰라 거부 모드를 바로 적용하지 않았고, 그 수를 본 뒤 설정 한 줄로 변경할 수 있게 했습니다.</li>
+      </ol></dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>5xx는 계속 401(처음 규칙 유지)</strong>&nbsp;— 회원 서비스 장애 한&nbsp;번으로 모든 회원이 로그아웃되고, 재로그인 요청이 장애를 키움</li>
+        <li><strong>처음부터 거부 모드(당시 검토)</strong>&nbsp;— 확인 기록이 서버마다 따로 있어서, 서버를 새로 시작한 직후 장애가 겹치면 정상 사용자도 막힘. 그런 세션이 얼마나 되는지 확인한 적이 없었음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>"기록만"으로 두는 동안은 장애 중 모두 통과합니다. 관리자 경로에는 이 처리가 적용되지 않습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>원격 검증을 옮길 때 "확인하지 못했을 때의 규칙"을 처음부터 별도 결정으로 다루려고 합니다. 이번에는 기존 동작을 그대로 이관했다가 장애를 재현하고서야 변경했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <p>사례&nbsp;4건의 증상과 원인, 해결을 한 줄씩 줄이면 아래와 같습니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>사례</th><th>증상</th><th>원인</th><th>해결</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>외부 조회 실패가 원인을 알 수 없는 오류로만 보임</td><td>클라이언트 타임아웃(60초) &gt; 게이트웨이(30초), HTML 504 파싱 실패</td><td>25초로 단축, 비 JSON 본문을 상태 코드로 분류</td></tr>
+      <tr><td>2</td><td>무관한 API p99가 1.8~2.0초</td><td>요청 스레드가 모두 느린 내부 서비스 응답을 기다림</td><td>동시성 제한 + 서킷 브레이커(반열림 때 테스트 호출 하나)</td></tr>
+      <tr><td>3</td><td>커넥션 누수 경고 반복</td><td>외부 호출을 트랜잭션 안에서 대기, 요청당 커넥션 2개</td><td>트랜잭션 밖 호출, 저장만 짧은 트랜잭션</td></tr>
+      <tr><td>4</td><td>잠깐의 장애에 본인인증 세션 종료</td><td>오류 분류 없음</td><td>일시/영구/미완료 분류</td></tr>
+    </tbody>
+  </table></div>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 기존 Spring 백엔드의 차량 정보 조회를 다루던 중, 외부 조회 실패가 전부 원인을 알 수 없는 오류로 보임</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>기존 Spring 백엔드에서 공공 시스템을 거치는 차량 정보 조회를 다루고 있었습니다. 이 조회는 업스트림, 게이트웨이, 우리 클라이언트 세 구간을 거칩니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>조회가 30초를 넘으면 매번 원인 불명 오류로 끝났습니다. 업스트림이 준비해 둔 지연 오류 코드가 우리에게 전달되지 않아, 사용자에게 지연 안내 대신 일반 오류가 표시됐습니다.</dd>
+      <dt class="key">원인</dt><dd>타임아웃 순서가 거꾸로였습니다(업스트림 120초 &gt; 게이트웨이 30초 &lt; 우리 60초). 게이트웨이가 먼저 연결을 끊고 반환한 <strong>HTML 504 페이지</strong>를 우리 오류 형식(JSON)&#8288;으로 파싱하다 실패해 원인을 알 수 없는 오류로 처리했습니다. 스테이징 로그에서 504가 30,003ms에 반환되는 것을 보고, 3개 구간의 설정값을 비교해 순서 역전을 확인했습니다.</dd>
+      <dt class="key">해결</dt><dd>이 조회의 읽기 타임아웃을 25초로 내리고, JSON이 아닌 본문은 상태 코드로 분류했습니다. 504&nbsp;· 408은 외부 타임아웃, 그 밖 5xx는 외부 서버 오류입니다.</dd>
+      <dt class="key">재발 방지</dt><dd>새 Kotlin 백엔드에서는 "엣지 전체 응답 시간 &lt; 호출자 타임아웃"을 규칙으로 두고, 하위 읽기 타임아웃은 그 안에서 역산합니다.</dd>
+    </dl>
+  </details>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 엣지 서비스가 요청마다 회원 서비스를 호출하던 중, 회원 서비스가 느려지자 관계없는 API의 p99가 2초가 됨</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>서비스 분리 이후 엣지 서비스는 요청마다 회원 서비스를 호출해 세션을 검증했습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>회원 서비스가 느려지자 <strong>회원 정보와 무관한 API까지</strong> 느려졌습니다. 로컬에서 회원 서비스에 1초 지연을 넣고 엣지 서비스에 부하를 주면 재현됐고, 이 재현 환경에서 무관한 API의 p99가 1.8~2.0초가 됐으며 미션 목록 API 처리량은 약 30분의 1로 떨어졌습니다.</dd>
+      <dt class="key">원인</dt><dd>회원 서비스가 실패 없이 느리기만 해서 타임아웃도 브레이커도 동작하지 않았고, 요청 스레드 200개가 전부 그 응답을 기다리며 묶였습니다. 같은 재현에서 스레드가 회원 서비스 대기에 묶인 것을 확인했습니다.</dd>
+      <dt class="key">해결</dt><dd>회원 서비스 호출에 벌크헤드와 연속 실패 서킷 브레이커를 넣고, 호출 지점마다 fail-&#8288;open/closed를 정했습니다(결정&nbsp;2). 반열림 상태에서 모든 요청을 통과시키면 보호 효과가 사라지는 것도 같은 실험에서 확인해, 테스트 호출을 하나로 제한했습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>"벌크헤드는 브레이커 바깥", "fail-open으로 통과시킨 결과는 캐시하지 않는다"를 코드 주석에 금지 규칙으로 남겼습니다.</dd>
+    </dl>
+  </details>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 외부 차량 정보 조회를 운영하던 중, 외부 응답을 기다리며 DB 커넥션을 점유해 커넥션 누수 경고가 반복</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>외부 차량 정보 조회 서비스는 캐시 조회, 외부 호출, 결과 스냅샷 저장을 한 공개 메서드에서 처리했고, 이 메서드 전체가 트랜잭션이었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>외부 조회가 느릴 때 운영 로그에 커넥션 풀의 누수 경고가 반복해서 남았습니다. 외부 지연이 그대로 커넥션 풀 고갈 위험으로 이어지는 구조였습니다.</dd>
+      <dt class="key">원인</dt><dd>공개 메서드 전체가 트랜잭션이라, 외부 응답을 기다리는 동안 <strong>DB 커넥션을 계속 점유했습니다.</strong> 불필요하게 새 트랜잭션을 여는 설정 때문에 한 요청이 커넥션을 2개 잡는 구간도 있었습니다.</dd>
+      <dt class="key">해결</dt><dd>공개 메서드는 트랜잭션 없이 실행하고, 캐시 조회와 결과 스냅샷 저장만 짧은 트랜잭션으로 분리했습니다. 불필요하게 새 트랜잭션을 여는 설정도 제거했습니다. 실제 커넥션 풀을 연결한 회귀 테스트로 "외부 호출 중에는 커넥션이 풀에 반환돼 있다"를 확인했습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>이 회귀 테스트로 트랜잭션 경계를 고정했습니다. 외부 호출과 DB 쓰기를 원자적으로 묶어야 하면 상태 머신이나 보상 처리로 해결합니다.</dd>
+    </dl>
+  </details>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;4</span> 본인인증 플랫폼의 결과 조회를 다루던 중, 일시 오류에도 본인인증 세션이 실패로 끝남</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>본인인증 플랫폼은 사용자가 인증 팝업을 마친 뒤 신용평가사에 결과를 조회해 세션을 끝냅니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>신용평가사 결과 조회가 한&nbsp;번 실패하면 세션이 바로 실패로 끝나, 사용자가 인증을 처음부터 다시 해야 했습니다. 사용자가 인증 팝업을 마치기 전에 조회한 세션도 같은 식으로 끝났습니다. 잠깐의 일시 장애가 곧 사용자 재인증으로 이어졌습니다.</dd>
+      <dt class="key">원인</dt><dd>오류 분류가 없어 일시 오류와 영구 실패, 사용자가 아직 인증을 마치지 않은 경우를 모두 실패로 다뤘습니다. 에러 코드도 하나라 호출한 서비스가 잠시 후 다시 조회할지, 처음부터 다시 인증할지를 구분할 수 없었습니다.</dd>
+      <dt class="key">해결</dt><dd><ul><li>일시 오류는 세션을 끝내지 않고 결과를 기다리는 상태로 두고, 영구 실패만 실패로 끝냅니다.</li><li>미완료는 다시 조회할 수 있다는 응답(409)&#8288;으로, 유효 시간 경과는 만료로 따로 둡니다.</li><li>종료 사유별로 에러 코드를 구분했습니다.</li></ul></dd>
+      <dt class="key">재발 방지</dt><dd>일시 오류&nbsp;· 미완료&nbsp;· 만료&nbsp;· 영구 실패가 각각 다른 상태와 에러 코드로 끝나는 것을 테스트로 고정했습니다. 목록에 없는 결과 코드는 실패로 처리해, 모르는 코드가 성공으로 처리되지 않게 했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>우리 타임아웃이 중간 장비보다 짧아야 실패를 우리가 판단할 수 있습니다.</summary><p>우리 클라이언트가 60초를 기다리는 동안 게이트웨이가 30초에 먼저 연결을 끊었습니다. 그래서 업스트림이 준비한 지연 오류 코드 대신 HTML 504만 받았고, 사용자에게는 원인을 알 수 없는 오류가 표시됐습니다. 25초로 줄인 뒤에는 우리 코드가 실패 종류를 판단합니다.</p></details>
+    <details><summary>호출 대상 서비스는 실패할 때보다 느려질 때 영향이 더 컸습니다.</summary><p>회원 서비스는 1초씩 늦게 응답했을 뿐 실패하지 않아서, 서킷 브레이커는 열리지 않았습니다. 요청 스레드가 모두 대기에 묶여 무관한 API까지 느려졌습니다. 느림은 벌크헤드로 막아야 했고, 벌크헤드를 브레이커 바깥에 둬야 우리 쪽 거절이 상대의 실패로 집계되지 않았습니다.</p></details>
+    <details><summary>fail-open으로 둘 때는 알림을 함께 둡니다.</summary><p>Redis 장애 때 비용을 지불한 조회가 500으로 끝나서, 한도 연산을 fail-open으로 변경했습니다. 그런데 알림이 없으면 장애 동안 한도가 풀린 사실을 아무도 모릅니다. 그래서 통과시킬 때마다 ERROR 로그와 Slack 알림을 남기게 했고, 보상 지급처럼 되돌리기 어려운 곳은 fail-closed로 남겼습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4">RFC 9110 HTTP Semantics&nbsp;— 15.6.4 503 Service Unavailable</a>&nbsp;— 503이 일시적인 과부하나 점검으로 요청을 처리하지 못하는 상태라는 정의를 확인했습니다.</li>
+    <li><a href="https://jakarta.ee/specifications/servlet/6.0/apidocs/jakarta.servlet/jakarta/servlet/ServletRequest.html#setCharacterEncoding(java.lang.String)">Jakarta Servlet 6.0 API&nbsp;— ServletRequest.<wbr>setCharacterEncoding</a>&nbsp;— 파라미터를 읽기 전에 호출해야 효과가 있다는 규정을 확인했습니다.</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html"><span class="t">HTTP 클라이언트 주기적 교체&nbsp;— 로드밸런서가 1시간 된 커넥션을 끊기 전에 JDK HttpClient를 새로 만드는 장치</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.11&nbsp;– 2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Error Classification</span></a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html"><span class="t">서비스 간 이벤트 전달&nbsp;— Transactional Outbox, Redis Streams, Inbox/DLQ 설계와 운영 중 문제 해결</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.01&nbsp;– 2026.04</span></a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html"><span class="t">클라우드&nbsp;· 단지 서버 통신 구조 개선&nbsp;— 쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.11&nbsp;– 2022.05</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=distributed">분산 시스템 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="HTTP-클라이언트-커넥션-수명-교체.html"><span class="dir">← 이전 글</span><strong>HTTP 클라이언트 주기적 교체</strong></a><a class="next" href="트랜잭셔널-아웃박스와-Redis-Streams.html"><span class="dir">다음 글 →</span><strong>서비스 간 이벤트 전달</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a><a href="../projects/car-selling-migration.html">이 글과 이어지는 프로젝트 →</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무 방식 · 기술 노트</title>
+<meta name="description" content="요구사항을 결정할 문제로 바꾸는 방법, AI에 맡기는 일과 직접 정하는 일, 검증 근거를 남기는 기준을 실제 사례와 함께 적었습니다.">
+<meta property="og:title" content="업무 방식 · 기술 노트">
+<meta property="og:description" content="요구사항을 결정할 문제로 바꾸는 방법, AI에 맡기는 일과 직접 정하는 일, 검증 근거를 남기는 기준을 실제 사례와 함께 적었습니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="assets/site.css?v=2726764725">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=. current=work -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="work.html" data-label="업무 방식" aria-current="page">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+  <header class="page-head project-body">
+    <h1>업무 방식</h1>
+    <p class="lead">백엔드 개발자로 일하며 굳힌 방식입니다. 코드는 AI 코딩 에이전트에 맡기고, 무엇을 만들지와 제대로 만들었는지는 제가 판단합니다.</p>
+  </header>
+
+  <div class="project-body">
+    <section aria-labelledby="w-split">
+      <h2 id="w-split">설계를 정하는 법</h2>
+      <ul>
+        <li><strong>선택한 방식과 감수한 위험을 함께 적습니다.</strong> 나중에 같은 문제를 다시 볼 사람이 왜 이렇게 했는지 알 수 있게 합니다.</li>
+        <li><strong>되돌릴 수 없는 일은 복구 방법부터 정합니다.</strong> 비용이 나가는 발송이나 운영 데이터 변경이 그렇습니다. 발송 요청이 타임아웃되면 실패가 아니라 결과를 모르는 상태로 보고, 다시 보내지 않고 업체에 결과를 조회해 확정하게 한 것이 그 예입니다.</li>
+        <li><strong>큰 이관은 단계로 나누고, 단계마다 기존과 같은지 확인합니다.</strong> 새 API와 기존 API를 같은 입력으로 호출해 응답이 같은지를 완료 기준으로 둡니다.</li>
+      </ul>
+      <p class="case-link"><a href="projects/gift-delivery.html">사례: 선물 발송 결과를 모를 때의 처리</a></p>
+    </section>
+    <section aria-labelledby="w-evidence">
+      <h2 id="w-evidence">결과를 확인하는 법</h2>
+      <ul>
+        <li><strong>「통과했다」&#8288;는 보고는 같은 커밋에서 다시 실행해 확인합니다.</strong> 이전 실행 결과를 재사용하지 않고 다시 실행하고, 어떤 명령으로 몇 개가 통과&nbsp;· 실패했는지 적습니다.</li>
+        <li><strong>「걸린 것 없음」&#8288;은 일부러 위반을 넣어 본 뒤에 말합니다.</strong> 검사가 실제로 잡아내는지 확인해야 0건을 믿을 수 있습니다. 버그도 재현 테스트를 먼저 만들고, 수정한 뒤 같은 테스트로 확인합니다.</li>
+        <li><strong>커밋&nbsp;· 배포&nbsp;· 운영 확인을 따로 적습니다.</strong> 3가지를 섞어 「끝났다」&#8288;고 쓰지 않고, 측정값에는 어디서 측정했는지를 붙입니다.</li>
+      </ul>
+      <p class="case-link"><a href="projects/car-selling-migration.html">사례: 데드락이 늘 0건으로 나오던 테스트 수정</a></p>
+    </section>
+    <section aria-labelledby="w-ai">
+      <h2 id="w-ai">AI 코딩 에이전트와 일하는 법</h2>
+      <p>코드와 테스트 작성은 AI 코딩 에이전트에 맡기고, 무엇을 만들지와 제대로 만들었는지는 제가 판단합니다. 2025년과 2026년 1~11월을 비교하면 코드 변경은 약 3.3배가 됐고, 테스트 파일을 함께 고친 코드 변경의 비율은 4.6%&#8288;에서 62.0%&#8288;로 늘었습니다. 이 방식은 팀 공용 AI 작업 지침과 소개 자료로 정리해 공유했습니다.</p>
+      <ul>
+        <li><strong>AI 에이전트를 일 나누기&nbsp;· 구현&nbsp;· 검증으로 나눠 둡니다.</strong> 구현한 에이전트가 낸 결과는 다른 에이전트가 코드와 실행 결과로 따로 검증합니다. 맡은 범위 밖 파일 쓰기와 비밀 정보 읽기는 지시문이 아니라 자동 차단 장치로 막습니다.</li>
+        <li><strong>일은 목표와 완료 조건을 적은 문서 한&nbsp;장으로 줍니다.</strong> 수정해도 되는 파일과 확인할 명령도 함께 적고, 진행 상황과 결정은 따로 기록해 대화가 끊겨도 이어서 일하게 합니다.</li>
+        <li><strong>업무 정책과 배포는 에이전트에 맡기지 않습니다.</strong> 사용자에게 보이는 동작, 규칙 해석, 배포와 운영 DB 변경은 제가 정하고, 정하지 않은 정책을 에이전트의 제안으로 채우지 않습니다.</li>
+        <li><strong>사고가 나면 규칙을 하나 추가합니다.</strong> 테스트가 잘못 통과로 표시된 뒤로는 다시 실행한 결과만 받는 식으로 같은 일이 반복되지 않게 합니다.</li>
+      </ul>
+      <p class="case-link"><a href="blog/AI와-일하는-방식.html">사례: 지시서&nbsp;· 보고서로 에이전트에 일을 나누는 방식</a></p>
+    </section>
+    <section aria-labelledby="w-plan">
+      <h2 id="w-plan">기획에 참여하는 방식</h2>
+      <p>코드를 작성하기 전에 기획 문서와 화면 시안, 지금 코드와 운영 데이터를 함께 봅니다.</p>
+      <ul>
+        <li><strong>빈 곳은 권하는 안을 붙인 질문으로 바꿉니다.</strong> 자료끼리 서로 다르거나 아무도 정하지 않은 부분, 특히 실패와 예외 상황을 찾아 묻고, 선택지마다 사용자에게 보이는 차이와 작업량을 적습니다. 한 서비스만 다루던 발송 기획에 다른 서비스도 함께 사용할 수 있는 메뉴와 예산 구조를 제안해 반영된 것이 그 예입니다.</li>
+        <li><strong>기획 문서가 없으면 먼저 작성합니다.</strong> 정책과 화면안을 작성해 범위를 정하고, 이미 정한 것&nbsp;· 제가 제안하는 것&nbsp;· 기획이 정할 것을 나눠 적습니다.</li>
+        <li><strong>맡은 범위 밖 문제도 해결 방법과 작업량을 붙여 제안합니다.</strong> 수수료 기준표를 운영자가 DB에서 직접 수정하고 있던 것을 보고 관리 화면을 제안해, 기획에 반영됐습니다.</li>
+      </ul>
+      <p class="case-link"><a href="projects/commission-promotion.html">사례: 수수료표 관리 화면 제안</a></p>
+    </section>
+    <section aria-labelledby="w-ux">
+      <h2 id="w-ux">화면과 사용 흐름</h2>
+      <ul>
+        <li><strong>설명하기 어려운 제안은 눌러 볼 수 있는 시안으로 보여 줍니다.</strong> 추첨 결과 공개 화면은 제가 먼저 만든 시안을 기획과 디자인이 줄여 첫 화면안으로 정했습니다.</li>
+        <li><strong>운영자가 실수하기 쉬운 순간을 먼저 봅니다.</strong> 지우거나 보내는 버튼 앞에서는 그 동작으로 무엇이 몇 건 바뀌는지를 먼저 보여 줍니다.</li>
+      </ul>
+      <p class="case-link"><a href="projects/weekly-event.html">사례: 추첨 결과 공개 화면 시안</a></p>
+    </section>
+    <section aria-labelledby="w-talk">
+      <h2 id="w-talk">소통하는 방식</h2>
+      <ul>
+        <li><strong>받는 사람에 맞춰 문서를 나눕니다.</strong> 기획팀에는 정할 것과 권하는 안을, 프론트엔드와 앱에는 API와 오류 코드, 바뀐 점을, 인프라 담당자에게는 무엇을 왜 변경해야 하는지를 보냅니다.</li>
+        <li><strong>답을 기다리는 동안 권하는 안으로 먼저 만들어 둡니다.</strong> 무엇을 임시로 정했는지 적어 두었다가, 답이 오면 그날 반영합니다.</li>
+        <li><strong>잘못 전달한 것은 먼저 바로잡습니다.</strong> 실제 동작을 다시 확인하다 앞서 틀리게 답한 것을 찾으면, 수정한 내용을 먼저 알리고 그 위에서 다시 묻습니다.</li>
+        <li><strong>회의에서 정한 것은 정책서와 설계 문서로 옮깁니다.</strong> 무엇이 확정이고 무엇이 아직 제안인지도 함께 표시합니다.</li>
+      </ul>
+      <p class="case-link"><a href="projects/private-document-images.html">사례: 인프라 설정 적용 순서 요청</a></p>
+    </section>
+    <section aria-labelledby="w-gaps">
+      <h2 id="w-gaps">부족한 것</h2>
+      <ul>
+        <li><strong>큰 트래픽을 다뤄 본 경험이 없습니다.</strong> 대신 Outbox, 멱등 처리, 컨슈머 그룹 확장처럼 규모와 상관없이 필요한 구조를 실제 서비스에 적용해 봤습니다.</li>
+        <li><strong>Kafka는 운영해 본 적이 없습니다.</strong> 실무에서는 ActiveMQ, Redis Streams, SQS를 사용했습니다.</li>
+        <li><strong>외부 연동의 차단 장치가 부족합니다.</strong> 내부 호출에는 서킷 브레이커를 넣었지만, 외부 업체 연동에는 시간 제한만 걸린 곳이 남아 있습니다.</li>
+        <li><strong>설계 이유가 제 개인 문서에만 남는 일이 있습니다.</strong> 팀이 알아야 할 이유는 PR 설명과 레포지토리 문서로 옮기고, 답이 없는 제안에는 결정 기한과 기본안을 함께 적으려고 합니다.</li>
+      </ul>
+    </section>
+  </div>
+</main>
+
+<!-- build:footer root=. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

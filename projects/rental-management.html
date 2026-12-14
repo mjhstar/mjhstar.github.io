@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>임대 관리 백오피스 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="임대 관리 백오피스의 API 서버에서 모든 데이터 변경을 요청 · 승인으로 처리하는 공통 구조와 계약 · 월 마감 · 월별 임대료 · 연체료 집계를 만든 프로젝트입니다.">
+<meta property="og:title" content="임대 관리 백오피스 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="임대 관리 백오피스의 API 서버에서 모든 데이터 변경을 요청 · 승인으로 처리하는 공통 구조와 계약 · 월 마감 · 월별 임대료 · 연체료 집계를 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">임대 관리 백오피스</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">도메인 모델링</p>
+    <h1>임대 관리 백오피스<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>모든 데이터 변경에 요청&nbsp;· 승인 절차 적용, 계약&nbsp;· 월 마감과 월별 임대료&nbsp;· 연체료 집계</span></h1>
+    <p class="lead">변경 이력을 알기 어렵던 부동산 임대 관리 업무를 위해 백오피스 API 서버를 처음 구성했습니다. 모든 데이터 변경이 요청과 승인을 거쳐 이력으로 남는 공통 구조를 11개 도메인에 적용하고, 계약&nbsp;· 월 마감과 2차 작업의 집계 화면&nbsp;· 연체료 계산을 맡았습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2024.08&nbsp;– 2025.03, 2025.09&nbsp;– 2026.03</dd></div>
+      <div><dt>역할</dt><dd>주도&nbsp;— 프로젝트 초기 구성, 인증&nbsp;· 권한, 변경 요청 공통 구조, 계약&nbsp;· 월 마감, 2차 작업의 집계 화면&nbsp;(백엔드&nbsp;2명)</dd></div>
+      <div><dt>기술</dt><dd>Java&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· JPA&nbsp;· QueryDSL&nbsp;· <span class="nw">Apache POI</span>&nbsp;· JWT</dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>고객사가 단지마다 건물과 호실을 임대하는 업무를 관리하는 백오피스입니다. 관리자가 호실&nbsp;· 계약자&nbsp;· 임대 계약&nbsp;· 월별 임대료 납부로 이어지는 데이터를 화면에서 등록하고 수정합니다. 그때까지 임대 관리가 전산화되어 있지 않아서, 데이터가 어떻게 변경되어 왔는지 파악하기 어려웠습니다.</p>
+      <p>요구사항은 고객사가 전달하고 기획팀이 정리했습니다. 저는 이 화면이 사용하는 API 서버를 처음 구성했고, 데이터 변경 요청 절차와 월 마감 배치는 제가 먼저 설계했습니다. 작업은 2차례였고, 1차에 인증&nbsp;· 권한&nbsp;· 변경 승인&nbsp;· 계약&nbsp;· 월 마감을, 2차에 집계 화면을 맡았습니다. 백엔드는&nbsp;2명이었습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>임대 데이터를 누가 언제 어떻게 변경했는지 알 수 없음</h3>
+        <dl>
+          <dt>원인</dt><dd>관리자가 화면에서 값을 바로 수정하면 이전 값이 사라집니다. 이 서비스는 변경 과정과 과거 이력을 모두 볼 수 있어야 했습니다.</dd>
+          <dt>해결</dt><dd>제가 변경 요청 절차를 설계했습니다. 등록&nbsp;· 수정&nbsp;· 삭제는 바로 반영하지 않고 요청으로 따로 저장합니다. 그 메뉴의 승인 권한자가 승인해야 실제 데이터에 반영하고, 변경 전후를 이력으로 남깁니다. 모든 도메인이 같은 형식의 변경 이력을 사용하고, 여러 건을 한&nbsp;번에 승인&nbsp;· 반려할 수 있게 했습니다.</dd>
+          <dt>결과</dt><dd>계정&nbsp;· 코드부터 계약&nbsp;· 납부&nbsp;· 월 마감까지 11개 도메인의 변경이 모두 요청과 승인을 거쳐 이력으로 남습니다. 2차에서 연체료를 추가할 때도 새 승인 화면 없이 같은 구조에 적용할 수 있었습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>연체율을 넣어도 일 연체료가 항상 0원으로 나옴</h3>
+        <dl>
+          <dt>원인</dt><dd>제가 처음 작성한 계산식에서 연체율이 정수라 “연체율 ÷ 100”&#8288;이 정수 나눗셈이 됐습니다. 연체율이 100 미만이면 이 값이 0이 되어 금액도 0이었습니다.</dd>
+          <dt>해결</dt><dd>제가 공급가와 연체율을 먼저 곱한 뒤 소수 계산(BigDecimal)&#8288;으로 나누고 원 단위 아래를 버리도록 식을 수정했습니다. 일 연체료 값도 소수형으로 변경했습니다.</dd>
+          <dt>결과</dt><dd>잘못된 식은 실제 데이터에 적용되기 전에 수정해서, 고객사가 사용하는 화면에는 수정한 식으로 계산한 연체료만 노출됐습니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>JWT 로그인&nbsp;· 재발급과, 3단계 역할에 단지별&nbsp;· 메뉴별 권한을 추가한 권한 체계를 구현했습니다.</li>
+        <li>계약을 승인하면 계약 기간의 개월 수만큼 월 납부 데이터를 생성하고, 기간 변경을 승인하면 추가하거나 삭제하도록 했습니다. 2차에서는 계약에 연결된 데이터를 건별로 조회하고 저장하던 방식을 QueryDSL 벌크 업데이트와 JDBC 배치로 변경했습니다.</li>
+        <li>엑셀 다운로드: 목록 전체를 한&nbsp;번에 조회해 리스트로 받던 방식을, 페이지 단위로 조회해서 Apache POI 스트리밍 시트에 이어 쓰도록 변경했습니다.</li>
+        <li>2차에서 집계 화면 5개의 API를 구현했습니다. 월 마감 집계, 월별 임대료 청구와 납부, 매출 관리, 연체료 산정, 미래 예상 수익률입니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-decisions">
+      <h2 id="p-decisions">설계 결정</h2>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;1</span> 연체료 금액은 저장하지 않고 조회할 때 계산</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>연체료는 조회하는 날짜에 따라 연체 일수가 달라집니다.</dd>
+          <dt class="key">선택</dt><dd>제가 연체료 기능을 구현하면서 금액 대신 연체율과 납부기한, 납부일만 저장하고 응답을 만들 때 계산하도록 정했습니다. 매일 금액을 갱신하는 배치가 필요 없습니다.</dd>
+          <dt>감수한 것</dt><dd>연체료 계산식이 여러 응답과 이력 처리에 중복돼 있어서, 위의 정수 나눗셈을 수정할 때도 여러 곳을 함께 수정해야 했습니다.</dd>
+        </dl>
+      </details>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;2</span> 일괄 승인은 선택한 요청 전체를 한 트랜잭션으로 처리</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>관리자는 목록에서 여러 변경 요청을 선택해서 한&nbsp;번에 승인합니다.</dd>
+          <dt class="key">선택</dt><dd>제가 변경 요청 절차를 구현하면서, 선택한 요청을 한 트랜잭션에서 순서대로 처리하도록 정했습니다.</dd>
+          <dt>감수한 것</dt><dd>1건이라도 실패하면 선택한 요청 전체가 롤백되고, 어느 건이 실패했는지는 따로 알려 주지 않습니다.</dd>
+        </dl>
+      </details>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;3</span> 월 마감 배치는 계약마다 따로 처리하고 실패는 모아서 알림</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>월 마감 배치는 매월 1일 지난달 계약 상태를 월 마감 데이터로 남기며, 한&nbsp;번 실행할 때 진행 중인 계약 전부를 처리합니다.</dd>
+          <dt class="key">선택</dt><dd>제가 월 마감 배치를 설계하면서, 계약 1건에서 오류가 발생하면 계약 ID와 메시지를 모아 두고 다음 계약으로 넘어간 뒤, 마지막에 한&nbsp;번에 알림을 보내도록 정했습니다.</dd>
+          <dt class="key">근거</dt><dd>계약 1건의 데이터 오류로 나머지 계약의 월 마감이 멈추지 않게 하기 위해서입니다.</dd>
+        </dl>
+      </details>
+    </section>
+
+<!-- build:project-posts -->
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="member-auth-overhaul.html"><span class="dir">← 이전 프로젝트</span><strong>회원 구조와 인증 개편</strong></a>
+      <a class="next" href="dealer-complex-ops.html"><span class="dir">다음 프로젝트 →</span><strong>매매단지 운영 시스템</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

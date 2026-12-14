@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>신규 백엔드와 차량 판매 거래 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="새 백엔드를 만들기 시작하고, 견적 신청 · 경매 · 딜러 선택 · 수수료 입금으로 이어지는 차량 판매 거래 흐름을 만든 프로젝트입니다.">
+<meta property="og:title" content="신규 백엔드와 차량 판매 거래 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="새 백엔드를 만들기 시작하고, 견적 신청 · 경매 · 딜러 선택 · 수수료 입금으로 이어지는 차량 판매 거래 흐름을 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">신규 백엔드와 내차팔기 거래</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">도메인 모델링</p>
+    <h1>신규 백엔드와 내차팔기 거래<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>초기 구조와 모듈 규칙, 회원가입&nbsp;· 로그인, 견적 신청부터 수수료 입금까지</span></h1>
+    <p class="lead">기존 웹이 운영되는 동안 백엔드&nbsp;4명이 새 백엔드를 만들었고, 저는 초기 구조와 모듈 규칙을 정했습니다. 회원은 기존 DB와 새 DB에 함께 저장해 두 서비스가 같은 회원 데이터를 사용하게 했고, 판매자가 올린 차를 딜러가 경매로 사는 내차팔기는 설계부터 개발&nbsp;· 운영까지 백엔드를 혼자 맡았습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2024.12&nbsp;– 2025.03, 2025.10</dd></div>
+      <div><dt>역할</dt><dd>주도&nbsp;— 초기 구조와 모듈 규칙, 회원가입&nbsp;· 로그인과 토큰 발급 서버, 내차팔기 백엔드 설계&nbsp;· 개발&nbsp;· 운영 전체&nbsp;(백엔드&nbsp;4명, 내차팔기는 혼자)</dd></div>
+      <div><dt>기술</dt><dd>Java&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· JTA&nbsp;· QueryDSL&nbsp;· JWT&nbsp;· Redis&nbsp;· <span class="nw">AWS S3</span></dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>중고차 거래 서비스는 처음부터 있던 기존 웹 서버 하나로 운영되고 있었습니다. 2024년 말, 기존 웹이 계속 운영되는 동안 새 백엔드와 토큰 발급 서버(로그인 토큰을 발급&nbsp;· 폐기하는 별도 서버)&#8288;를 따로 구축했고, 첫 목표는 회원가입&nbsp;· 로그인과 내차팔기였습니다. 내차팔기는 판매자가 차량 정보를 올리면 딜러가 경매로 입찰하고, 판매자가 딜러를 선택해 거래한 뒤 딜러가 플랫폼 수수료를 입금하는 서비스입니다.</p>
+      <p>백엔드&nbsp;4명이 함께 개발했습니다. 저는 새 백엔드의 첫 구조와 모듈 규칙을 설계 문서로 정하고 회원&nbsp;· 로그인을 맡았습니다. 내차팔기는 처음 설계부터 개발과 운영까지 백엔드를 혼자 맡았습니다. 견적 신청부터 입찰, 수수료 입금까지가 모두 여기에 들어갑니다.</p>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>기존 웹이 운영 중이라 새 서비스와 같은 회원 데이터를 함께 사용해야 함</h3>
+        <dl>
+          <dt>원인</dt><dd>회원 테이블은 기존 DB에 있었고, 기존 웹은 계속 그 DB를 읽었습니다. 기존 DB는 규모에 비해 비용이 많이 들어서, 저는 새 서비스를 개발하면서 데이터를 새 DB로 점진적으로 이관하기로 했습니다.</dd>
+          <dt>해결</dt><dd>제가 회원가입&nbsp;· 수정&nbsp;· 탈퇴가 새 DB와 기존 DB에 한 트랜잭션으로 저장되도록, 두 DB를 JTA(여러 DB를 한 트랜잭션으로 묶는 자바 표준)&#8288;로 묶었습니다.</dd>
+          <dt>결과</dt><dd>기존 웹과 새 서비스가 같은 회원 데이터를 조회하게 됐습니다. 대신 기존 DB와 상관없는 저장도 분산 트랜잭션 관리자를 거치게 됐고, 이 의존은 이후 서비스를 분리하면서 제가 제거했습니다(<a href="msa-first-split.html">레거시 서버 구조 개선 및 리팩토링</a>).</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>입금 통보 뒤 판매 완료 처리, 수수료&nbsp;· 증빙 생성, 알림&nbsp;발송이 이어져 결제 코드가 거래 코드에 묶일 수 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>딜러가 수수료를 가상계좌로 입금하면 PG사(결제 대행사)&#8288;가 통보를 보내고, 그 뒤 판매 완료 처리, 수수료와 지출증빙(세금계산서 같은 거래 증빙) 생성, 딜러 알림이 이어집니다. 결제 코드가 이 처리를 직접 호출하면 결제 모듈이 거래 코드에 묶입니다.</dd>
+          <dt>해결</dt><dd>제가 결제 모듈은 입금 사실을 이벤트로 발행하기만 하고, 거래 쪽 비동기 리스너가 나머지를 한 트랜잭션으로 처리하도록 구현했습니다.</dd>
+          <dt>결과</dt><dd>결제 모듈은 거래 코드에 의존하지 않고 입금 통보만 처리합니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>처음에는 도메인마다 API&nbsp;· 데이터 모듈을 나눈 5개 모듈로 시작했다가, 업무 코드를 한 모듈로 통합했습니다. 따로 배포해야 하는 배치는 별도 애플리케이션으로 분리했습니다.</li>
+        <li>일반 회원과 딜러의 가입&nbsp;· 로그인, 승인을 기다리거나 반려된 딜러의 로그인, 마이페이지와 휴대폰 인증을 구현했습니다. 토큰 발급 서버는 빌드 설정 일부를 제외하고 제가 개발했습니다. JWT를 발급하고, refresh 토큰은 Redis에 둡니다.</li>
+        <li>거래 흐름 가운데 제가 개발한 것은 견적 신청 API 전체, 경매 상세와 입찰, 거래 결과 증빙, 가상계좌 발급, 경매&nbsp;· 수수료 만료 배치입니다.</li>
+        <li>서버를 거치던 사진 업로드를 presigned URL(서버를 거치지 않고 브라우저가 S3에 바로 올리는 임시 주소) 방식으로 변경하고 이미지 모듈을 구현했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-limits">
+      <h2 id="p-limits">한계와 남은 일</h2>
+      <ul>
+        <li>업무 코드를 한 모듈에 두어 거래 코드가 회원 테이블을 QueryDSL 조인으로 직접 읽습니다. 회원 데이터를 다른 서비스로 이관하려면 이런 조회를 먼저 제거해야 합니다.</li>
+      </ul>
+    </section>
+
+<!-- build:project-posts -->
+    <section aria-labelledby="p-posts">
+      <h2 id="p-posts">관련 글</h2>
+      <ul class="post-list">
+        <li><a href="../blog/경매-동시성-비관적-락.html"><span class="t">경매 입찰 동시성 제어&nbsp;— 비관적 락과 락 후 상태 재확인</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.08&nbsp;– 2026.09</span></a></li>
+        <li><a href="../blog/JWT-세션-인증-설계.html"><span class="t">JWT&nbsp;· 세션 인증 설계&nbsp;— 서명키 교체, 서브도메인 쿠키, refresh token 회전 원자화</span><span class="meta">보안&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2025.01&nbsp;– 2025.04</span></a></li>
+        <li><a href="../blog/S3-직접-업로드-파이프라인.html"><span class="t">S3 직접 업로드 파이프라인&nbsp;— 체크섬&nbsp;· 매직 넘버 검증, temp&nbsp;→ final 복사, 롤백 시 정리</span><span class="meta">인프라&nbsp;· 운영&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2025.09&nbsp;– 2026.11</span></a></li>
+      </ul>
+    </section>
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="notification-server.html"><span class="dir">← 이전 프로젝트</span><strong>알림 서버 리팩토링</strong></a>
+      <a class="next" href="member-auth-overhaul.html"><span class="dir">다음 프로젝트 →</span><strong>회원 구조와 인증 개편</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

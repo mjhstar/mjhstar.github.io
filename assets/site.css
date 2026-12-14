@@ -1,0 +1,1198 @@
+/* =========================================================================
+   백엔드 기술 노트 — 사이트 공통 스타일 (정본: 사이트 설계 문서(로컬) · 사람이 고른 프레임(로컬, RX044))
+   - 기존 blog/assets/style.css 의 토큰 이름 · 글 부품 클래스를 그대로 이어 쓴다
+     (글 30편의 HTML 을 고치지 않고 이 파일 하나로 그리기 위해)
+   - 모바일 우선: 기본 = 폭 360px, 넓어지면 min-width 로 늘린다
+   - 외부 글꼴 · 외부 파일 없음
+   ========================================================================= */
+
+/* 1. 토큰 ----------------------------------------------------------------- */
+/* 색 · 글자 · 간격 · 둥글기는 사람이 고른 프레임 값(RX044 · P-056) — 밝은 = E, 어두운 = D.
+   글자 대비 4.5:1 · 입력칸 테두리 3:1 에 못 미치는 프레임 값은 가장 가까운 값으로 고쳤다(주석에 원래 값) */
+:root {
+  color-scheme: light dark;
+
+  /* 색 — 밝은(E) */
+  --bg: #F6F7F9;            /* 목록 · 홈 바탕 */
+  --post-bg: #FFFFFF;       /* 글 본문 바탕 */
+  --chrome: #FFFFFF;        /* 머리 · 꼬리 바탕 */
+  --surface: #FFFFFF;       /* 카드 · 목록 칸 · 접는 블록 */
+  --heading: #172033;
+  --text: #243044;
+  --label: #2B3546;
+  --lead: #586274;
+  --muted: #5F6878;
+  --subtle: #636B7B;        /* 수 · 입력칸 안내 — 프레임 #6B7485(고른 주제 바탕에서 4.02:1) */
+  --line: #E2E6EC;
+  --line-mid: #CDD3DC;      /* 장식 선(사이드바 안쪽 목록) */
+  --line-strong: #8090A6;   /* 입력칸 · 단추 테두리 — 프레임 #CDD3DC(1.51:1), 바탕 대비 3:1 */
+  --accent: #2347C5;
+  --accent-hover: #1A3596;
+  --accent-soft: #E8EDFB;
+  --accent-on-soft: #1A3596;
+  --on-accent: #FFFFFF;
+  --tag: #EEF1F5;
+  --tag-text: #4A5568;
+  --code-bg: #F3F5F8;
+  --code-text: #2B3546;
+  --post-text: #2B3546;
+  --post-lead: #3A4558;
+  --post-sub: #4A5568;
+  --post-h3: #1D2738;
+  --decision-line: #C9D4F4;
+  --incident-line: #F0D3B4;
+  --warn: #9A4A0B;
+  --warn-soft: #FFF7ED;
+  --ok: #157347;
+  --ok-soft: #ECF8F1;
+  --ok-edge: color-mix(in srgb, var(--ok) 18%, transparent); /* 결과 면 테두리 — 라이트 면이 바탕과 가까워서(RX082-L4), 다크는 없음 */
+  --scroll-shadow: rgba(23, 32, 51, 0.16); /* pre · 표가 가로로 넘칠 때 가장자리 그림자(RX075 · RX079) */
+  --scroll-edge: rgba(23, 32, 51, 0.30);   /* 그 가장자리의 얇은 경계선 */
+
+  /* 글꼴 — 시스템 글꼴만(프레임의 Noto Sans KR · Nanum Gothic Coding 은 외부 글꼴이라 쓰지 않음) */
+  --sans: "Pretendard", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --mono: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, "D2Coding", "Nanum Gothic Coding", monospace;
+
+  /* 글자 크기 */
+  --fs-xs: 13px;
+  --fs-sm: 14px;
+  --fs-ui: 15px;
+  --fs-body: 17px;
+  --fs-lead: 18px;
+  --fs-h3: 19px;
+  --fs-h2: 24px;           /* 글 본문은 26px(7절) */
+  --fs-h1: clamp(28px, 4vw + 12px, 38px);
+
+  /* 줄 간격 */
+  --lh-body: 1.78;         /* 글 본문은 1.9(7절) */
+  --lh-ui: 1.7;
+  --lh-tight: 1.35;
+
+  /* 간격 — 4px 단위 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  /* 폭 · 모서리 */
+  --page-max: 1120px;       /* 목록 · 홈 · 프로젝트 */
+  --post-max: 1280px;       /* 글 본문(세 단) */
+  --read-max: 720px;
+  --gutter: 16px;
+  --radius: 12px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --radius-xs: 6px;
+  --pill: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* 색 — 어두운(D) */
+    --bg: #171B21;
+    --post-bg: #171B21;
+    --chrome: #1C2128;
+    --surface: #1E232B;
+    --heading: #E8ECF1;
+    --text: #DCE1E8;
+    --label: #C4CBD5;
+    --lead: #A7B0BD;
+    --muted: #9BA5B3;
+    --subtle: #929BA7;      /* 프레임 #7D8796(목록 칸 4.34:1 · 고른 주제 바탕 3.53:1) */
+    --line: #2C333D;
+    --line-mid: #36404C;
+    --line-strong: #5D6E83; /* 프레임 #36404C(1.5:1), 바탕 대비 3:1 */
+    --accent: #8DB0F5;
+    --accent-hover: #B3CBFA;
+    --accent-soft: #26324A;
+    --accent-on-soft: #C9D8FA;
+    --on-accent: #171B21;
+    --tag: #232A34;
+    --tag-text: #B5BDC9;
+    --code-bg: #11151A;
+    --code-text: #D2D8E0;
+    --post-text: #D2D8E0;
+    --post-lead: #C9D0DA;
+    --post-sub: #B5BDC9;
+    --post-h3: #E3E7ED;
+    --decision-line: #2F3C55;
+    --incident-line: #4A3A2A;
+    --warn: #E6A465;
+    --warn-soft: #2B2112;
+    --ok: #4ADE80;
+    --ok-soft: #13261B;
+    --ok-edge: transparent;
+    --scroll-shadow: rgba(0, 0, 0, 0.45);   /* 바탕보다 조금 더 어두운 가장자리 — 밝은 띠는 글자를 덮어 보여 쓰지 않는다(qa-N5) */
+    --scroll-edge: rgba(150, 168, 196, 0.55);
+  }
+}
+
+/* 2. 기본 ----------------------------------------------------------------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: var(--sp-4); scrollbar-gutter: stable; } /* 스크롤 막대가 없는 짧은 페이지에서도 머리가 옆으로 밀리지 않게 */
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* .btn · 검색 칸처럼 display 를 정한 요소에도 hidden 이 먹게 한다(스크립트가 켜기 전에는 숨김 — 설계 5-2 · 5-5) */
+[hidden] { display: none !important; }
+img, svg { max-width: 100%; height: auto; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-hover); text-decoration: underline; }
+/* 문장 속 링크는 색만으로 구분하지 않게 밑줄(design-M1 · WCAG 1.4.1). 메뉴 · 칩 · 카드 · 목차 · 목록 링크는 아래에서 뺀다 */
+:is(.layout article, .project-body, .resume, .portfolio, .work) :is(p, li, dd, td, blockquote) a {
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+:is(.layout article, .project-body, .resume, .portfolio, .work) :is(p, li, dd, td, blockquote) a:hover { text-decoration-color: currentColor; }
+:is(.layout article, .project-body, .resume, .portfolio, .work) :is(.post-list, .side-list, .post-toc, .toc-fold, .post-pager, .post-nav, .next-read, .head-links, .pf-toc, .breadcrumb, .tags, .post-meta) a,
+:is(.layout article, .project-body, .resume, .portfolio, .work) a:is(.kind-badge, .self, .card, .pf-top) { text-decoration: none; }
+p { margin: var(--sp-3) 0; }
+ul, ol { padding-left: 1.3em; }
+li { margin: var(--sp-1) 0; }
+strong { font-weight: 700; }
+h1, h2, h3, h4 { line-height: var(--lh-tight); letter-spacing: -0.02em; color: var(--heading); }
+/* 마지막 한 낱말만 다음 줄로 떨어지지 않게(design-M6) — 지원하지 않는 브라우저는 지금 모양 그대로 */
+h1, h2, h3, h4, summary, th, .post-sub, .post-toc a, .side-list a, .toc-fold a, .post-rows .t, .post-pager strong { text-wrap: balance; }
+p, li, dd { text-wrap: pretty; }
+h1 { font-size: var(--fs-h1); margin: var(--sp-2) 0 var(--sp-3); letter-spacing: -0.03em; font-weight: 800; }
+h2 { font-size: var(--fs-h2); margin: var(--sp-7) 0 var(--sp-3); }
+h3 { font-size: var(--fs-h3); margin: var(--sp-5) 0 var(--sp-2); }
+
+/* 3. 접근성 도구 ----------------------------------------------------------- */
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.skip-link {
+  position: absolute; left: var(--sp-3); top: -100px; z-index: 10;
+  background: var(--accent); color: var(--on-accent);
+  padding: var(--sp-2) var(--sp-4); border-radius: var(--radius-sm);
+  font-size: var(--fs-ui); font-weight: 700;
+}
+.skip-link:focus { top: var(--sp-3); text-decoration: none; }
+/* 건너뛰기 목적지(tabindex="-1") — 초점은 받되 본문 전체에 테두리를 그리지 않는다(설계 12-1) */
+#main:focus { outline: none; }
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+/* 4. 틀 — 머리 · 꼬리 · 폭 ------------------------------------------------- */
+/* 좌우 여백만 준다 — padding 을 통째로 쓰면 main 의 아래 여백(64px)을 덮는다(설계 6-4 · RX008) */
+.container { max-width: var(--page-max); margin: 0 auto; padding-inline: var(--gutter); }
+.container.narrow { max-width: calc(var(--read-max) + 2 * var(--gutter)); }
+main { display: block; padding-bottom: var(--sp-8); }
+
+/* 머리 — 프레임: 높이 68px · 왼쪽 이름(800) · 사이트 이름, 오른쪽 메뉴(고른 메뉴는 굵게 + 아래 2px 선) */
+.site-header { background: var(--chrome); border-bottom: 1px solid var(--line); }
+.site-header .inner {
+  max-width: var(--page-max); margin: 0 auto; padding: var(--sp-2) var(--gutter); min-height: 68px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 var(--sp-5);
+}
+.site-header .brand { font-weight: 800; color: var(--heading); font-size: 18px; letter-spacing: -0.02em; }
+.site-header .brand:hover { text-decoration: none; color: var(--heading); }
+.site-header .brand-sub { font-weight: 500; color: var(--muted); font-size: var(--fs-ui); margin-left: 10px; }
+/* 메뉴 다섯 칸 「글 · 프로젝트 · 업무 방식 │ 이력서 · 경력기술서」(P-068) — 폭 360px 에서 한 줄에 들어가게 간격을 줄였다.
+   더 좁으면 줄을 바꾸되, 세로줄은 「이력서」 칸에 붙어 다닌다 */
+.site-nav { --nav-gap: 12px; }
+.site-nav ul { display: flex; flex-wrap: wrap; gap: 0 var(--nav-gap); margin: 0; padding: 0; list-style: none; }
+.site-nav li { margin: 0; }
+.site-nav li.nav-sep { display: flex; align-items: center; }
+.site-nav li.nav-sep::before {
+  content: ""; width: 1px; height: 14px; margin-right: var(--nav-gap); background: var(--line-strong);
+}
+/* 누르는 높이 44px(RX041) — 밑줄은 글자 폭만큼(프레임의 border-bottom 과 같은 모양) */
+.site-nav a {
+  display: inline-flex; flex-direction: column; justify-content: center; align-items: center; min-height: 44px;
+  color: var(--muted); font-size: var(--fs-ui); font-weight: 500;
+  padding-inline: 6px; margin-inline: -6px; /* 「글」 처럼 짧은 칸도 누르는 폭을 넓힌다 — 보이는 간격은 그대로(design-L7) */
+}
+/* 고른 메뉴를 굵게 해도 칸 폭이 그대로이게 — 굵은 글자 폭을 높이 0 으로 미리 잡아 둔다(화면 읽기 도구에는 읽히지 않음) */
+.site-nav a::after {
+  content: attr(data-label); content: attr(data-label) / "";
+  height: 0; overflow: hidden; visibility: hidden; font-weight: 700; pointer-events: none; user-select: none;
+}
+.site-nav a:hover { color: var(--heading); text-decoration: none; }
+.site-nav a[aria-current="page"] {
+  color: var(--heading); font-weight: 700;
+  text-decoration: underline 2px var(--accent); text-underline-offset: 8px;
+}
+
+/* 꼬리 — 프레임: ⓒ · GitHub(연락처는 결정 뒤) · 맨 위로 */
+.site-footer { border-top: 1px solid var(--line); background: var(--chrome); color: var(--muted); font-size: var(--fs-sm); }
+.site-footer .inner {
+  max-width: var(--page-max); margin: 0 auto; padding: 20px var(--gutter);
+  display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); align-items: center;
+}
+.site-footer ul { display: flex; flex-wrap: wrap; gap: var(--sp-5); margin: 0 0 0 auto; padding: 0; list-style: none; }
+.site-footer li { margin: 0; }
+.site-footer a { color: var(--accent); }
+/* 꼬리 링크 — 누르는 높이 44px(RX041 작은 개선 6 · 10) */
+.site-footer li a { display: inline-flex; align-items: center; min-height: 44px; }
+.site-footer p { margin: 0; }
+/* 꼬리 — 이름 · 직무 | 링크, 아래 줄에 안내와 저작권(P-101) */
+.site-footer .who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-2); }
+.site-footer .who strong { color: var(--text); font-size: var(--fs-ui); }
+.site-footer .fine { flex-basis: 100%; padding-top: var(--sp-2); border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--muted); }
+/* 글 본문은 세 단이라 머리 · 꼬리도 넓게(프레임 B) */
+/* 머리 · 꼬리 폭은 모든 페이지가 같다(--page-max) — 글 본문만 넓혀 두었더니 페이지를 옮길 때 메뉴 자리가 움직였다 */
+
+/* 페이지 머리말(목록 페이지 · 홈) */
+.page-head { padding: var(--sp-7) 0 var(--sp-4); }
+.page-head .eyebrow { margin: 0; color: var(--accent); font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0.02em; }
+.page-head h1 { margin-top: var(--sp-1); }
+.page-head .lead { margin: var(--sp-3) 0 0; max-width: var(--read-max); }
+.page-head .lead-wide { max-width: none; }  /* 프로젝트 목록 머리말 — 한 줄로 */
+
+.breadcrumb { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-5) 0 0; }
+.breadcrumb ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1); margin: 0; padding: 0; list-style: none; }
+.breadcrumb li { margin: 0; }
+.breadcrumb li + li::before { content: "/"; margin-right: var(--sp-1); color: var(--line-strong); }
+/* 누르는 높이 24px 이상(설계 3-2) */
+/* 위치 표시는 내비게이션이라 밑줄 없이 링크 색으로(qa-N10) */
+.breadcrumb a { display: inline-block; padding-block: 4px; color: var(--accent); }
+
+/* 구역 제목(홈 · 목록) — 글 본문의 h2 와 따로 */
+.section { margin-top: var(--sp-7); }
+.section-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4); margin-bottom: var(--sp-4);
+}
+.section-head h2 { margin: 0; font-size: 20px; }
+.section-head .more { font-size: var(--fs-ui); font-weight: 600; }
+
+/* 5. 공통 부품 ------------------------------------------------------------ */
+.lead { font-size: var(--fs-lead); color: var(--muted); line-height: 1.7; }
+.meta { color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-ui); }
+/* 가운뎃점은 장식(aria-hidden). 앞뒤 간격은 생성 스크립트가 넣는 공백으로 준다 */
+.sep { color: var(--line-strong); }
+
+/* 단추 */
+.btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-5); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2);
+  min-height: 44px; padding: 0 var(--sp-5); border-radius: var(--radius-sm);
+  font: inherit; font-size: var(--fs-ui); font-weight: 700; line-height: 1.2; cursor: pointer;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--text);
+}
+.btn:hover { text-decoration: none; border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover { filter: brightness(1.08); color: var(--on-accent); }
+.btn.small { min-height: 36px; padding: 0 var(--sp-3); font-size: var(--fs-sm); }
+
+/* 태그 — 글자 칩(누르지 않음) */
+.tags, .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--sp-3) 0 0; padding: 0; list-style: none; }
+.tags li, .tag-list li {
+  margin: 0; background: var(--tag); color: var(--muted);
+  font-size: var(--fs-xs); line-height: 1.6; padding: 2px 10px; border-radius: var(--pill);
+}
+.tag-list a { color: inherit; }
+
+/* 글 구분 표시(「개발 생산성」) — 회색 둥근 기술 태그와 헷갈리지 않게 각진 테두리 · 고른 주제와 같은 색(RX072) */
+.kind-badge {
+  display: inline-block; vertical-align: 0.15em; margin: 0; padding: 0 7px;
+  font-size: var(--fs-xs); font-weight: 700; line-height: 1.6; letter-spacing: 0; white-space: nowrap;
+  color: var(--accent-on-soft); background: var(--accent-soft);
+  border: 1px solid var(--accent); border-radius: var(--radius-xs);
+}
+a.kind-badge:hover { color: var(--accent-on-soft); text-decoration: underline; }
+/* preview 레포 전용 — 공개 레포로 옮길 글인지(scripts/main-exclude.txt). 공개판(site-mode public)에서는 만들지 않는다 */
+.vis-badge {
+  display: inline-block; vertical-align: 0.15em; margin: 0 0 0 4px; padding: 0 7px;
+  font-size: var(--fs-xs); font-weight: 700; line-height: 1.6; white-space: nowrap;
+  border: 1px solid; border-radius: var(--radius-xs);
+}
+.vis-public { color: var(--ok); background: var(--ok-soft); border-color: var(--ok); }
+.vis-private { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
+/* preview 로컬 서버(scripts/preview_server.py)에서만 site.js 가 붙인다 — 글 링크 밖의 「공개로 · 비공개로 전환」 단추와 결과 글자(UX13).
+   정적 배포에는 서버가 없어 단추가 생기지 않는다. 배지는 이름표로만 남는다 */
+.vis-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.post-rows .vis-tools { padding: 0 var(--sp-4) 14px; margin-top: -6px; }
+.post-meta .vis-tools { display: inline-flex; flex: none; }
+/* 단추 글자가 「비공개로 / 전환」 두 줄로 꺾이지 않게 — flex 줄에서 단추가 줄어들어 글자가 깨져 보였다 */
+.vis-btn { white-space: nowrap; flex: none; }
+.post-meta .vis-btn { min-height: 26px; }
+.vis-btn {
+  min-height: 32px; padding: 0 var(--sp-2); font: inherit; font-size: var(--fs-xs); font-weight: 700; line-height: 1.2; cursor: pointer;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-xs);
+}
+.vis-btn:hover { border-color: var(--accent); color: var(--accent); }
+.vis-btn[aria-disabled="true"] { cursor: progress; opacity: 0.7; }
+.vis-msg { font-size: var(--fs-xs); color: var(--muted); }
+.vis-msg.is-error { color: var(--warn); font-weight: 700; }
+.preview-note {
+  position: fixed; right: 16px; bottom: 16px; z-index: 50; padding: 8px 12px;
+  font: inherit; font-size: var(--fs-xs); font-weight: 700; cursor: pointer;
+  color: var(--accent-on-soft); background: var(--accent-soft); border: 1px solid var(--accent); border-radius: var(--radius-xs);
+}
+
+/* 카드 — 글 · 프로젝트 공통. 카드 전체가 링크 하나(안에 다른 링크를 두지 않는다) */
+.card-grid {
+  display: grid; gap: var(--sp-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  margin: 0; padding: 0; list-style: none;
+}
+.card-grid > li { margin: 0; display: flex; }
+.card {
+  display: flex; flex-direction: column; gap: var(--sp-2); width: 100%;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--sp-5) 20px; color: var(--text);
+  transition: border-color .15s;
+}
+a.card:hover { border-color: var(--accent); text-decoration: none; }
+a.card:hover h3 { color: var(--accent); }
+.card .cat { font-size: 13px; color: var(--accent); font-weight: 700; }
+.card h3 { margin: 0; font-size: 18px; line-height: 1.45; letter-spacing: -0.01em; }
+/* 프로젝트 카드: 이름만 굵게, 「—」 뒤 부제는 아래 보조 줄(UX03 · 상세 머리 .h-sub 와 같은 꼴). 색을 따로 줘서 카드 hover 때도 이름만 강조 */
+.card h3 .card-sub { display: block; margin-top: 2px; font-size: var(--fs-sm); font-weight: 500; line-height: var(--lh-ui); letter-spacing: 0; color: var(--lead); }
+.card .card-meta { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.card p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: var(--lh-ui); }
+.card .period, .card .card-foot {
+  margin-top: auto; padding-top: 6px; font-size: var(--fs-xs); color: var(--muted); line-height: 1.5;
+}
+/* 태그와 기간을 함께 바닥에 — 설명이 짧은 카드도 같은 줄 카드와 태그 높이가 맞게(design-L2) */
+.card .tags { margin-top: auto; padding-top: var(--sp-1); }
+.card .tags + .period, .card .tags + .card-foot { margin-top: 0; }
+.card .badge {
+  align-self: flex-start; font-size: 12px; font-weight: 700; color: var(--ok);
+  background: var(--ok-soft); padding: 0 var(--sp-2); border-radius: var(--pill);
+}
+
+/* 간단 목록(관련 글 · 경력기술서의 글) — 카드보다 촘촘하게 */
+.post-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.post-list li { margin: 0; border-bottom: 1px solid var(--line); }
+.post-list a {
+  display: grid; gap: 2px; padding: var(--sp-3) 0; color: var(--text);
+}
+.post-list a:hover { text-decoration: none; }
+.post-list a:hover .t { color: var(--accent); text-decoration: underline; }
+.post-list .t { font-weight: 600; line-height: 1.5; }
+.post-list .meta { font-size: 13px; }
+
+/* 사실 요약 표(프로젝트 상세 머리 · 경력) */
+.facts {
+  display: grid; grid-template-columns: minmax(0, 1fr); margin: var(--sp-5) 0 0;
+  border-top: 1px solid var(--line);
+}
+.facts > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--sp-3); padding: 10px 0; border-bottom: 1px solid var(--line); }
+.facts dt { color: var(--muted); font-size: var(--fs-sm); font-weight: 700; }
+.facts dd { margin: 0; font-size: var(--fs-ui); line-height: var(--lh-ui); }
+
+/* 6. 글 목록 — 프레임 A(소개 머리 · 왼쪽 검색과 주제 · 오른쪽 주제별 묶음) ---------- */
+.list-head { max-width: var(--read-max); padding: var(--sp-7) 0 var(--sp-6); }
+.list-head h1 { margin: 0 0 var(--sp-4); line-height: var(--lh-tight); letter-spacing: -0.035em; }
+.list-head .lead { margin: 0; font-size: var(--fs-lead); line-height: 1.8; color: var(--lead); }
+/* 홈 소개 머리 끝 「프로젝트 · 경력기술서」 링크 한 줄(프레임에 없는 덧붙임 · RX045) */
+.head-links { display: flex; flex-wrap: wrap; align-items: center; margin: var(--sp-2) 0 0; padding: 0; list-style: none; }
+.head-links li { display: flex; align-items: center; margin: 0; }
+.head-links li + li::before { content: "·"; content: "·" / ""; padding: 0 var(--sp-2); color: var(--muted); }
+.head-links a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+
+.list-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-6); align-items: start; }
+.list-side .label { display: block; margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 700; color: var(--label); }
+.list-search { margin: 0 0 var(--sp-5); }
+.list-search input {
+  width: 100%; height: 44px; padding: 0 14px;
+  font: inherit; font-size: 16px; /* 16px 미만이면 iOS 가 확대한다(넓은 화면은 프레임대로 15px) */
+  color: var(--text); background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+}
+.list-search input::placeholder { color: var(--subtle); }
+/* 검색 칸 안 오른쪽 「지우기」 — 검색어만 지운다(주제 · 구분은 그대로 · UX02). 브라우저 기본 지우기 표시는 겹치지 않게 끈다 */
+.search-box { position: relative; }
+.search-box input { padding-right: 68px; }
+.list-search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.search-clear {
+  position: absolute; top: 4px; right: 4px; min-height: 36px; padding: 0 var(--sp-2);
+  font: inherit; font-size: var(--fs-sm); font-weight: 700; color: var(--muted);
+  background: none; border: 0; border-radius: var(--radius-xs); cursor: pointer;
+}
+.search-clear:hover { color: var(--accent-hover); text-decoration: underline; }
+
+/* 주제 · 구분 접는 칸(UX01) — 접는 줄은 좁은 화면에서만 보인다. 넓은 화면은 줄을 숨기고 site.js 가 늘 펼친다.
+   줄 글자는 지금 고른 조건(「주제 · 분산 시스템 5편」) */
+.topic-fold > summary {
+  display: block; min-height: 48px; padding: var(--sp-3) var(--sp-4); line-height: 1.6;
+  cursor: pointer; list-style: none; font-size: var(--fs-ui); color: var(--heading);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md);
+}
+.topic-fold > summary::-webkit-details-marker { display: none; }
+.topic-fold > summary::before {
+  content: "▸"; content: "▸" / ""; display: inline-block; margin-right: var(--sp-2);
+  color: var(--muted); font-size: 0.85em; transition: transform .15s;
+}
+.topic-fold[open] > summary::before { transform: rotate(90deg); }
+.topic-fold .fold-k { font-weight: 700; color: var(--label); }
+.topic-fold .fold-v { font-weight: 700; color: var(--accent); }
+.topic-fold[open] > summary { margin-bottom: var(--sp-3); }
+
+/* 홈 「먼저 읽어 볼 글」(UX05) — 목록 칸 맨 위, 상태 줄보다 앞. 조건이 있으면 site.js 가 숨긴다.
+   좁은 화면은 제목만 보이는 짧은 링크 목록(이유는 읽기 프로그램에만) — 첫 화면이 다시 길어지지 않게 */
+.featured { margin-bottom: calc(var(--sp-5) - var(--sp-7)); }
+.featured h2 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 700; letter-spacing: 0; color: var(--label); }
+.featured-list {
+  margin: 0; padding: 0; list-style: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.featured-list > li { margin: 0; }
+.featured-list > li + li { border-top: 1px solid var(--line); }
+.featured-list a { display: grid; gap: 2px; padding: 12px var(--sp-4); color: var(--text); border-radius: var(--radius); }
+.featured-list a:hover { text-decoration: none; }
+.featured-list a:hover .t { color: var(--accent-hover); text-decoration: underline; }
+.featured-list .t { font-size: var(--fs-ui); font-weight: 700; line-height: 1.5; color: var(--heading); }
+.featured-list .why { font-size: var(--fs-sm); line-height: var(--lh-ui); color: var(--lead); }
+@media (max-width: 639.98px) {
+  .featured-list a { min-height: 44px; padding: 10px var(--sp-4); align-content: center; }
+  .featured-list .why { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+}
+
+/* 결과 바로 위 상태 줄(UX02) — 지금 조건 · 결과 수, 조건이 있으면 「초기화」. 묶음 사이 간격(48px)보다 목록에 붙게 */
+.list-status {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);
+  min-height: 36px; margin-bottom: calc(var(--sp-3) - var(--sp-7));
+}
+.list-status .status-text { margin: 0; min-width: 0; font-size: var(--fs-ui); font-weight: 700; line-height: var(--lh-ui); color: var(--heading); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* 좁은 화면(UX01): 첫 글이 첫 화면에 들어오게 머리를 줄인다 — 소개는 첫 문장만(둘째 문장은 꼬리 안내와 같음),
+   경력 링크는 작은 보조 줄. 문장은 그대로 두고 보이는 범위만 줄인다 */
+@media (max-width: 639.98px) {
+  .list-head { padding: var(--sp-5) 0 var(--sp-4); }
+  .list-head h1 { margin-bottom: var(--sp-2); }
+  .list-head .lead { font-size: var(--fs-ui); line-height: 1.7; }
+  .list-head .lead-more { display: none; }
+  .list-head .head-links { margin-top: var(--sp-1); font-size: var(--fs-sm); }
+  .list-head .head-links a { min-height: 36px; font-weight: 600; }
+  .list-layout { gap: var(--sp-4); }
+  .list-search { margin-bottom: var(--sp-3); }
+  .topic-fold .topic-nav > .label { display: none; } /* 접는 줄에 「주제」 가 있다 */
+}
+
+/* 주제 — 좁은 화면은 줄바꿈 칩, 넓은 화면은 세로 목록(11절) */
+.topic-list { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
+.topic-list li { margin: 0; }
+.topic-list a {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  min-height: 44px; padding: 0 var(--sp-3); border-radius: var(--radius-sm);
+  font-size: var(--fs-ui); color: var(--label); border: 1px solid var(--line);
+}
+.topic-list a:hover { text-decoration: none; color: var(--accent-hover); background: var(--surface); }
+.topic-list .n { color: var(--subtle); font-variant-numeric: tabular-nums; }
+.topic-list a[aria-current] { background: var(--accent-soft); color: var(--accent-on-soft); font-weight: 700; border-color: transparent; }
+/* 글 구분 거르기 — 주제 목록 아래 「구분」 이름표를 단 따로 한 묶음, 주제와 함께 고를 수 있다(RX072 · design-L1).
+   주제(하나만 고름)의 채운 칸과 헷갈리지 않게 켜고 끄는 고르기 칸 모양으로 그린다 */
+.kind-nav { margin-top: var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.kind-filter a { justify-content: flex-start; gap: var(--sp-2); }
+.kind-filter a::before {
+  content: ""; flex: none; width: 16px; height: 16px; border-radius: 4px;
+  border: 1.5px solid var(--line-strong); background: var(--surface);
+}
+.kind-filter a .n { margin-left: auto; }
+.topic-list.kind-filter a[aria-current] { background: none; color: var(--heading); border-color: var(--line); }
+.kind-filter a[aria-current]::before {
+  content: "✓"; content: "✓" / ""; border-color: var(--accent); background: var(--accent); color: var(--on-accent);
+  font-size: 12px; font-weight: 800; line-height: 13px; text-align: center;
+}
+
+.topic-groups { display: flex; flex-direction: column; gap: var(--sp-7); min-width: 0; }
+.topic-group h2 { margin: 0 0 var(--sp-1); font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
+.topic-group .desc { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--muted); line-height: var(--lh-ui); }
+.post-rows {
+  margin: 0; padding: 0; list-style: none;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.post-rows > li { margin: 0; }
+/* 앞에 보이는 줄이 있을 때만 위 선 — 검색으로 앞줄을 숨겨도 첫 줄 위에 선이 남지 않게 */
+.post-rows > li:not([hidden]) ~ li { border-top: 1px solid var(--line); }
+.post-rows a {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1);
+  padding: 18px var(--sp-4); color: var(--text); border-radius: var(--radius);
+}
+.post-rows a:hover { text-decoration: none; }
+.post-rows a:hover .t { color: var(--accent-hover); text-decoration: underline; }
+.post-rows .t { font-size: 17px; line-height: 1.45; letter-spacing: -0.02em; font-weight: 700; color: var(--heading); }
+.post-rows .period { order: 3; font-size: var(--fs-sm); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.post-rows .sub { font-size: var(--fs-ui); line-height: var(--lh-ui); color: var(--lead); }
+
+/* 빈 상태 */
+.empty-state {
+  text-align: center; padding: var(--sp-7) var(--sp-4); margin: var(--sp-4) 0;
+  border: 1px dashed var(--line-strong); border-radius: var(--radius); color: var(--muted);
+}
+.empty-state .title { color: var(--text); font-weight: 700; font-size: var(--fs-h3); margin: 0 0 var(--sp-2); }
+.empty-state p { margin: var(--sp-2) 0; }
+
+/* 7. 글 본문 — 프레임 B(왼쪽 주제별 글 · 가운데 글 · 오른쪽 「이 글에서」), 글 부품 클래스는 원본 그대로 --- */
+body.post-page { background: var(--post-bg); }
+.layout {
+  max-width: var(--post-max); margin: 0 auto; padding: var(--sp-6) var(--gutter) var(--sp-8);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-7); align-items: start;
+}
+.layout > article { --lh-body: 1.9; min-width: 0; max-width: 700px; font-size: var(--fs-body); line-height: var(--lh-body); }
+.post-side, .post-toc { display: none; } /* 넓은 화면에서만(11절) — 좁은 화면은 글 머리 아래 접는 칸 */
+
+/* 글 머리 — 분류 링크 · 기간 · 맥락, 제목, 부제, 태그 */
+.post-meta {
+  display: flex; flex-wrap: wrap; gap: var(--sp-1) 14px; margin: 0 0 var(--sp-3);
+  color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-ui);
+}
+.post-meta a { font-weight: 700; }
+/* 뱃지가 flex 줄 높이만큼 늘어나지 않게 — preview 에서 32px 전환 단추가 같은 줄에 붙으면 배경 · 테두리가 위아래로 늘어나 깨져 보였다 */
+.post-meta { align-items: center; }
+.post-meta :is(.kind-badge, .vis-badge) { align-self: center; margin: 0; vertical-align: baseline; }
+.post-meta .period .k { font-weight: 700; } /* 「작업 기간」 이름표 — 작성일이 아님(UX12) */
+.layout article h1 { margin: 0 0 10px; font-size: clamp(28px, 3vw + 14px, 36px); line-height: var(--lh-tight); }
+.post-sub { margin: 0 0 18px; font-size: clamp(17px, 1vw + 13px, 20px); line-height: 1.6; color: var(--post-sub); font-weight: 500; }
+.layout article > .tags {
+  margin: 0 0 var(--sp-6); padding: 0 0 28px; border-bottom: 1px solid var(--line); gap: var(--sp-2);
+}
+.layout article > .tags li { font-size: var(--fs-xs); padding: var(--sp-1) 10px; border-radius: var(--radius-xs); background: var(--tag); color: var(--tag-text); line-height: 1.5; }
+.layout article .lead { margin: 0 0 var(--sp-6); font-size: var(--fs-lead); line-height: 1.9; color: var(--post-lead); }
+
+/* 본문 글자 */
+.layout article p, .layout article li, .layout article dd { color: var(--post-text); }
+.layout article h2 { font-size: 26px; font-weight: 800; letter-spacing: -0.03em; margin: 56px 0 var(--sp-4); }
+.layout article h3 { font-size: var(--fs-h3); font-weight: 700; color: var(--post-h3); margin: 34px 0 var(--sp-3); }
+.layout article h4 { font-size: 16px; margin: var(--sp-5) 0 var(--sp-2); color: var(--muted); }
+ol > li + li, ul > li + li { margin-top: 6px; }
+/* 업무 방식 — 「굵은 한 줄 + 한 문장」 항목 사이를 넓혀 다음 항목 머리가 앞 꼬리에 붙지 않게(RX082-M2) */
+section[aria-labelledby^="w-"] > ul > li + li { margin-top: 12px; }
+@media (max-width: 639.98px) { section[aria-labelledby^="w-"] > ul > li + li { margin-top: var(--sp-4); } }
+/* 업무 방식 절 끝 「사례: …」 — 본문 문단과 구분되는 보조 줄(이력서 .r-project .links 와 같은 꼴) */
+.case-link { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); line-height: var(--lh-ui); color: var(--muted); }
+.case-link a { color: var(--muted); font-weight: 600; }
+.case-link a:hover { color: var(--accent); }
+ol > li::marker { color: var(--muted); font-weight: 600; }
+
+/* 줄이 바뀌면 조각마다 둥근 모서리 · 여백(design-M5). 긴 식별자는 동기화가 . ( _ - 뒤에 <wbr> 을 넣어 낱말 경계에서 꺾는다 */
+code {
+  font-family: var(--mono); font-size: 0.86em;
+  background: var(--code-bg); color: var(--code-text);
+  padding: 1px 0.3em; border-radius: var(--radius-xs);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+pre {
+  background: var(--code-bg); color: var(--code-text);
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  padding: 20px 22px; overflow-x: auto; font-family: var(--mono); font-size: 15px; line-height: 1.8;
+  margin: var(--sp-4) 0; tab-size: 2;
+}
+code.nw, code.nws, .facts .nw, pre .ln .nw { white-space: nowrap; } /* code.nws: 공백이 든 24자 이하 code(qa RX082-R4) · .facts .nw: 기술 칸 항목(R7) — 2 · 3열 표 칸 안 nws 는 휴대폰에서 풀림 */ /* 하이픈이 든 짧은 code(--no-index · -32603)는 한 덩어리(동기화가 붙임, qa-N1) */
+pre code { background: none; padding: 0; font-size: inherit; -webkit-box-decoration-break: slice; box-decoration-break: slice; }
+/* 가로로 넘칠 때만 가장자리 그림자(qa-H2 · qa-M1 · design-H1 · H3) — 스크롤 막대가 숨는 macOS · 휴대폰에서도 「옆에 더 있음」 이 보인다.
+   스크립트 없이: 덮개(local — 내용과 함께 움직여 양 끝에 닿으면 그림자를 덮음) 위에 그림자(scroll — 칸에 고정).
+   --sc-bg 는 덮개 색 = 칸 바탕색. 칸이 놓인 자리마다 아래에서 바꾼다.
+   그림자는 위아래 같은 세기의 띠(qa-N4 — 가운데 원형이면 키 큰 표의 위 · 아래 줄에서 사라졌다) + 1px 경계선(qa-N5) */
+pre, .table-wrap {
+  --sc-bg: var(--code-bg);
+  background:
+    linear-gradient(to right, var(--sc-bg) 30%, transparent) left center / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--sc-bg) 30%, transparent) right center / 40px 100% no-repeat local,
+    linear-gradient(var(--scroll-edge), var(--scroll-edge)) left center / 1px 100% no-repeat scroll,
+    linear-gradient(var(--scroll-edge), var(--scroll-edge)) right center / 1px 100% no-repeat scroll,
+    linear-gradient(to right, var(--scroll-shadow), transparent) left center / 18px 100% no-repeat scroll,
+    linear-gradient(to left, var(--scroll-shadow), transparent) right center / 18px 100% no-repeat scroll,
+    var(--sc-bg);
+}
+.table-wrap { --sc-bg: var(--post-bg); }
+:where(body:not(.post-page)) .table-wrap { --sc-bg: var(--bg); }
+:is(.record, .pf-project, details.qa, .learned details, .card, .callout) .table-wrap { --sc-bg: var(--surface); }
+.pf-dec .table-wrap { --sc-bg: var(--bg); }
+.code-caption { font-size: var(--fs-sm); color: var(--muted); margin: 14px 0 -8px; font-family: var(--sans); line-height: var(--lh-ui); }
+
+/* 표는 표로 둔다 — 글의 표는 동기화가 .table-wrap 으로 감싸고, 넘치면 그 칸이 가로로 넘긴다(RX041 작은 개선 5).
+   머리 칸도 줄바꿈을 허용하되 낱말 가운데서는 끊지 않는다 */
+table { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: var(--fs-ui); line-height: var(--lh-ui); }
+th, td {
+  border-bottom: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top;
+  overflow-wrap: break-word; /* anywhere 는 칸 폭을 글자 하나까지 줄여 버린다 — 낱말 단위로 두고 넘치면 감싼 칸이 넘긴다 */
+}
+th { background: var(--tag); color: var(--heading); font-weight: 600; }
+/* 감싼 칸 안 머리칸은 반투명 — 넘김 그림자가 머리줄에도 비친다(qa-N4). 바탕 위 색은 --tag 와 거의 같다 */
+.table-wrap th { background: color-mix(in srgb, var(--heading) 7%, transparent); }
+/* 칸이 좁아 낱말이 한 줄에 하나씩 쌓이지 않게(design-H3 · qa-M1) — 칸 안 짧은 code 는 한 덩어리, 첫 열 · 머리칸은 낱말 단위.
+   넘치면 감싼 칸(.table-wrap)이 가로로 넘기고 가장자리 그림자가 보인다 */
+th, td:first-child { min-width: 6em; word-break: keep-all; }
+td code, th code { white-space: nowrap; }
+.layout article td { color: var(--post-text); }
+.table-wrap { overflow-x: auto; margin: 18px 0; }
+/* 휴대폰 폭(qa-N3): 2 · 3열 표는 화면 폭에 맞춰 줄을 바꾼다(첫 열 · 머리칸 최소 6em 은 위 규칙 그대로).
+   열이 4개 이상인 표만 칸마다 최소 6.5em, 표 폭을 내용에 맞춰 넓히고 칸 하나는 15em 까지 — 감싼 칸이 가로로 넘긴다.
+   경력기술서 대안 표(.pf-alt)는 아래 9-2 에서 행을 카드처럼 쌓는다 */
+@media (max-width: 639px) {
+  th, td { padding: 8px 10px; }
+  .table-wrap > table:not(.pf-alt):has(tr > :nth-child(4)) { width: max-content; min-width: 100%; }
+  .table-wrap > table:not(.pf-alt):has(tr > :nth-child(4)) :is(th, td) { min-width: 6.5em; max-width: 15em; }
+  /* 그림이 아닌 일반 의사 코드는 줄을 바꾼다(design-H1). 그림(pre.art — 동기화가 상자 · 세로 화살표 문자 · 열 맞춤으로 판정)과
+     .diagram 안 pre 는 가로로 넘기고 그림자를 보인다. 글꼴 · 줄 높이는 그대로 */
+  pre:not(.art, .diagram pre) { white-space: pre-wrap; overflow-wrap: anywhere; text-indent: 4ch hanging each-line; }
+  /* 줄마다 들여쓰기 깊이(--i, sync 가 붙임) — 꺾인 줄은 제 줄 들여쓰기 + 2칸에서 이어진다(qa RX082-R1). 줄 끝 줄바꿈은 span 안이라 빈 줄이 늘지 않는다 */
+  pre:not(.art, .diagram pre) .ln { display: block; padding-left: calc((var(--i, 0) + 2) * 1ch); text-indent: calc((var(--i, 0) + 2) * -1ch); }
+  /* 2 · 3열 표의 칸 안 code 는 공백에서 줄을 바꿔도 된다 — 한 덩어리로 두면 표가 화면 밖으로 넘친다(qa-N3) */
+  .table-wrap > table:not(:has(tr > :nth-child(4))) td code:not(.nw) { white-space: normal; }
+}
+.table-wrap table { margin: 0; }
+
+blockquote {
+  margin: var(--sp-5) 0; padding: var(--sp-1) 0 var(--sp-1) var(--sp-4);
+  border-left: 3px solid var(--line-strong); color: var(--muted);
+}
+
+.callout {
+  border-radius: var(--radius-md); padding: 14px 18px; margin: 20px 0;
+  background: var(--accent-soft); border-left: 4px solid var(--accent);
+}
+.callout.warn { background: var(--warn-soft); border-left-color: var(--warn); }
+.callout.ok { background: var(--ok-soft); border-left-color: var(--ok); }
+.callout > :first-child { margin-top: 0; }
+.callout > :last-child { margin-bottom: 0; }
+.callout .label { font-weight: 700; font-size: var(--fs-sm); display: block; margin-bottom: var(--sp-1); }
+
+details.qa {
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface);
+  padding: var(--sp-3) var(--sp-4); margin: 10px 0;
+}
+details.qa summary { cursor: pointer; font-weight: 600; }
+details.qa[open] summary { margin-bottom: var(--sp-2); }
+
+.diagram {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md);
+  padding: var(--sp-4); margin: 20px 0; overflow-x: auto;
+}
+.diagram pre { --sc-bg: var(--surface); border: 0; margin: 0; padding: 0; border-radius: 0; }
+
+/* 결정 기록 · 트러블슈팅 사례 — 프레임: 둘레 선 색으로 나누고 요약 머리에 이름표(결정 N · 사례 N) */
+.record {
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface);
+  padding: var(--sp-1) 20px var(--sp-4); margin: var(--sp-3) 0;
+}
+.record > h3 { margin-top: 18px; }
+.record dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); font-size: var(--fs-ui); line-height: 1.85; }
+.record dt { font-weight: 700; font-size: var(--fs-sm); color: var(--muted); padding: 10px 0 0; border-top: 1px solid var(--line); }
+.record dd { margin: 0; padding: var(--sp-1) 0 10px; }
+.layout article .record dd, .layout article .record dd li, .layout article .record dd p { color: var(--post-sub); }
+.record dd > :first-child { margin-top: 0; }
+.record dd > :last-child { margin-bottom: 0; }
+.record dd ul, .record dd ol { margin: 0; }
+.record.decision { border-color: var(--decision-line); }
+.record.incident { border-color: var(--incident-line); }
+.record dt.key { color: var(--accent); }
+.record.incident dt.key { color: var(--warn); }
+.rec-label { font-size: var(--fs-xs); font-weight: 700; color: var(--accent); margin-right: 10px; white-space: nowrap; }
+.record.incident .rec-label { color: var(--warn); }
+/* 프로젝트 쪽 「결정 N」은 회색 — 「문제 N」(파랑)과 번호 라벨로도 구별(RX082-L1). 글의 결정 카드는 그대로 */
+.project-body details.record.decision .rec-label { color: var(--muted); }
+/* 결과 안 「(결정 N)」 링크로 올 때 머리에 가리지 않게(RX082-L2 의 CSS 몫 — id · 링크 · 펼침은 본문 · site.js 몫) */
+details.record { scroll-margin-top: 80px; }
+
+details.record { padding: 0 20px; }
+details.record > summary,
+.learned details > summary {
+  cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: baseline;
+}
+details.record > summary::-webkit-details-marker,
+.learned details > summary::-webkit-details-marker { display: none; }
+details.record > summary::before,
+.learned details > summary::before {
+  content: "▸"; color: var(--muted); font-size: 0.85em; flex: none;
+  transition: transform .15s; display: inline-block;
+}
+details.record[open] > summary::before,
+.learned details[open] > summary::before { transform: rotate(90deg); }
+/* 두 줄이 되면 둘째 줄이 제목 글자 첫머리에 맞게 — .learned 와 같은 내어쓰기(화살표는 왼쪽에 고정, design-M3) */
+details.record > summary { display: block; position: relative; font-size: 16px; font-weight: 700; padding: var(--sp-4) 0 var(--sp-4) 22px; line-height: 1.55; color: var(--post-h3); }
+details.record > summary::before { position: absolute; left: 0; top: calc(var(--sp-4) + 0.1em); }
+details.record[open] > summary { padding-bottom: 10px; }
+details.record[open] { padding-bottom: var(--sp-4); }
+
+.learned { margin: var(--sp-4) 0; }
+.learned details {
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface);
+  padding: 0 var(--sp-4); margin: var(--sp-2) 0;
+}
+/* 한 문장 안에 <code> · <strong> 이 섞여도 끊기지 않게 flex 대신 block + 내어쓰기(화살표는 왼쪽에 고정) */
+.learned details > summary { display: block; position: relative; padding: var(--sp-3) 0 var(--sp-3) 22px; font-weight: 600; line-height: 1.55; color: var(--post-h3); }
+.learned details > summary::before { position: absolute; left: 0; top: var(--sp-3); }
+.learned details > p, .learned details > ul, .learned details > ol { margin: 0 0 14px; color: var(--post-text); font-size: var(--fs-ui); line-height: 1.85; }
+.learned details > p:first-of-type { padding-left: 22px; }
+
+.fold-all {
+  font: inherit; font-size: 13px; color: var(--muted); background: none; cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: var(--pill); padding: 2px 16px; margin: -4px 0 8px;
+  min-height: 44px;
+}
+.fold-all:hover { color: var(--accent-hover); border-color: var(--accent); }
+
+ul.refs { padding-left: 1.2em; display: grid; gap: 6px; }
+/* 링크 문구는 문서 제목이라 낱말 단위로 줄을 바꾼다. 문구가 긴 URL 인 경우만 넘치지 않게 아무 데서나(qa-H1) */
+ul.refs a { overflow-wrap: anywhere; }
+
+/* 글 끝 — 같은 주제의 이전 글 · 다음 글(프레임 B), 그 아래 목록 · 이어지는 프로젝트 */
+.post-pager {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4);
+  margin-top: var(--sp-7); padding-top: var(--sp-6); border-top: 1px solid var(--line);
+}
+.post-pager a {
+  display: block; padding: 18px 20px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--radius-md); line-height: 1.5;
+}
+.post-pager a:hover { text-decoration: none; border-color: var(--accent); }
+.post-pager a:hover strong { color: var(--accent-hover); text-decoration: underline; }
+.post-pager .dir { display: block; font-size: var(--fs-xs); color: var(--muted); }
+.post-pager strong { display: block; font-size: 16px; color: var(--heading); } /* block 이어야 text-wrap: balance 가 먹는다(qa-N9) */
+.post-pager .next { text-align: right; }
+.post-nav {
+  display: flex; justify-content: space-between; gap: var(--sp-4); margin-top: var(--sp-6);
+  font-size: var(--fs-ui); flex-wrap: wrap;
+}
+.next-read + .post-nav { border-top: 1px solid var(--line); padding-top: 20px; }
+.post-nav a { min-height: 44px; display: inline-flex; align-items: center; }
+
+/* 왼쪽 「주제별 글」 — 분류마다 수, 이 글의 분류는 펼쳐 글 목록(지금 글 강조) */
+.side-title, .post-toc .toc-title { margin: 0 0 var(--sp-2) 10px; font-size: 13px; font-weight: 700; color: var(--muted); line-height: 1.5; }
+.side-list, .side-list ul { margin: 0; padding: 0; list-style: none; }
+.side-list li { margin: 0; }
+.side-list li + li { margin-top: 2px; }
+.side-list a { display: block; padding: 7px 10px; font-size: var(--fs-sm); line-height: 1.5; color: var(--label); border-radius: var(--radius-xs); }
+.side-list a:hover { color: var(--accent-hover); }
+.side-list .n { color: var(--subtle); font-weight: 400; }
+.side-list .is-open > a { color: var(--heading); font-weight: 700; }
+.side-list ul { margin: 2px 0 var(--sp-2) 10px; padding-left: var(--sp-3); border-left: 1px solid var(--line-mid); }
+.side-list ul a { padding: 6px 10px; color: var(--lead); }
+.side-list ul a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-on-soft); font-weight: 700; }
+
+/* 오른쪽 「이 글에서」 — 지금 읽는 절은 site.js 가 aria-current 로 표시 */
+.post-toc { font-size: var(--fs-sm); }
+.post-toc .toc-title { margin-left: 0; color: var(--label); font-size: var(--fs-sm); }
+.post-toc ol { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 1px solid var(--line); display: grid; gap: 9px; }
+.post-toc li, .post-toc li + li { margin: 0; }
+.post-toc a { display: block; color: var(--muted); line-height: 1.45; }
+.post-toc a:hover { color: var(--accent-hover); text-decoration: none; }
+.post-toc a[aria-current] { color: var(--accent); font-weight: 700; }
+
+/* 글 머리의 접는 차례 · 주제별 글 — 960px 아래에서만(넓은 화면은 양옆 칸 · RX041 작은 개선 3 · 프레임 B) */
+.toc-fold {
+  margin: 0 0 var(--sp-3); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+}
+.toc-fold summary {
+  display: flex; align-items: center; min-height: 48px; padding: 0 var(--sp-4);
+  cursor: pointer; list-style: none; font-size: var(--fs-ui); font-weight: 700; border-radius: var(--radius-md);
+  color: var(--heading);
+}
+.toc-fold summary::-webkit-details-marker { display: none; }
+.toc-fold summary::before {
+  content: "▸"; color: var(--muted); font-size: 0.85em; transition: transform .15s; display: inline-block;
+  margin-right: var(--sp-2);
+}
+.toc-fold details[open] summary::before { transform: rotate(90deg); }
+.toc-fold ol { margin: 0; padding: 0 var(--sp-4) var(--sp-3) 2.2em; font-size: var(--fs-ui); }
+.toc-fold li + li { margin-top: 0; }
+.toc-fold ol a { display: block; padding: 6px 0; line-height: 1.5; }
+.toc-fold ol a[aria-current] { color: var(--accent); font-weight: 700; } /* 지금 읽는 절(site.js) */
+/* 글의 접는 차례는 글 머리(제목 · 부제 · 태그) 바로 아래, 요약보다 앞(UX08) */
+.layout article #toc-fold { margin: var(--sp-5) 0; }
+/* 둘째 절부터 절 제목 앞 「목차로 ↑」 — 오른쪽 고정 차례가 없는 폭(1200px 아래)에서만. 고정 바 없이 글 흐름 안에 둔다 */
+.layout article .to-toc { margin: 40px 0 0; text-align: right; font-size: var(--fs-sm); line-height: 1.5; }
+.layout article .to-toc a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 4px; color: var(--muted); font-weight: 600; }
+.layout article .to-toc a:hover { color: var(--accent-hover); }
+@media screen and (max-width: 1199.98px) { .layout article .to-toc + h2 { margin-top: var(--sp-2); } }
+.side-fold .side-list { padding: 0 var(--sp-3) var(--sp-3); }
+.side-fold .side-list a { padding-block: 10px; } /* 손가락으로 누르는 높이 */
+
+/* 절 제목 옆 「이 절의 주소」 — 글자는 CSS 로만 그려 제목 글자(목차 · 읽기 프로그램)에 섞이지 않게(작은 개선 4) */
+.layout article h2 .self {
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  min-width: 44px; min-height: 44px; margin: -6px 0 -6px var(--sp-1);
+  color: var(--muted); font-weight: 400; text-decoration: none; opacity: 0;
+}
+.layout article h2 .self::before { content: "#"; }
+.layout article h2:hover .self, .layout article h2 .self:focus-visible { opacity: 1; }
+.layout article h2 .self:hover { color: var(--accent); }
+@media (hover: none) { .layout article h2 .self { opacity: 1; } } /* 손가락 화면은 늘 보이게 */
+
+/* 글 끝 「다음에 읽을 글」(작은 개선 12) — 목록 꼴은 홈 「최근 글」 의 .post-list 그대로 */
+.layout article .next-read h2 { font-size: 20px; }
+.next-read { margin-top: var(--sp-8); }
+.next-read .more { margin: var(--sp-3) 0 0; font-size: var(--fs-ui); font-weight: 600; }
+.next-read .more a { display: inline-flex; align-items: center; min-height: 44px; }
+.layout article .next-read .meta { color: var(--muted); }
+
+/* 8. 프로젝트 상세 --------------------------------------------------------- */
+.project-body { max-width: var(--read-max); }
+.project-body h2 { font-size: 22px; margin: var(--sp-7) 0 var(--sp-3); padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.pdr { margin: var(--sp-4) 0 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); }
+.pdr > li { margin: 0; padding: var(--sp-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.pdr .k { display: block; font-size: var(--fs-sm); font-weight: 700; color: var(--accent); margin-bottom: var(--sp-1); }
+.pdr > li > :last-child { margin-bottom: 0; }
+/* 해결한 문제(RX081) — 접지 않고 펼쳐 둔다. 설계 결정(.record: 둘레 선 상자 · 접기 · 「결정 N」)과 겹치지 않게
+   상자 없이 왼쪽 굵은 띠 + 「문제 N」 번호로 한 문제씩 끊고, 「결과」 줄만 초록 바탕으로 띄운다 */
+.project-body section:has(> article.solved) { counter-reset: solved; }
+article.solved { counter-increment: solved; margin: var(--sp-5) 0 0; padding: 2px 0 2px var(--sp-4); border-left: 3px solid var(--accent); }
+article.solved + article.solved { margin-top: var(--sp-6); }
+article.solved > h3 { margin: 0 0 var(--sp-3); font-size: 18px; line-height: 1.5; color: var(--post-h3); text-wrap: balance; }
+article.solved > h3::before { content: "문제 " counter(solved); display: block; margin-bottom: 2px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent); }
+article.solved dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); font-size: var(--fs-ui); line-height: 1.8; }
+article.solved dt { margin-top: var(--sp-2); font-size: var(--fs-sm); font-weight: 700; color: var(--muted); }
+article.solved dd { margin: 0; }
+article.solved dd > :last-child { margin-bottom: 0; }
+article.solved dt:last-of-type { margin-top: var(--sp-3); padding: 8px 12px 0; color: var(--ok); background: var(--ok-soft); border-radius: var(--radius-md) var(--radius-md) 0 0; }
+article.solved dt:last-of-type + dd { padding: 0 12px 10px; background: var(--ok-soft); border-radius: 0 0 var(--radius-md) var(--radius-md); color: var(--heading); }
+@media (min-width: 640px) {
+  article.solved dl { grid-template-columns: 64px minmax(0, 1fr); }
+  article.solved dt { padding-right: 12px; line-height: calc(var(--fs-ui) * 1.8); }
+  article.solved dd { margin-top: var(--sp-2); }
+  article.solved dt:last-of-type { padding: 8px 0 8px 12px; border-radius: var(--radius-md) 0 0 var(--radius-md); }
+  article.solved dt:last-of-type + dd { margin-top: var(--sp-3); padding: 8px 12px 8px 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+  /* 결과 면 테두리 — dt · dd 사이 변은 빼서 한 띠로 */
+  article.solved dt:last-of-type { box-shadow: inset 1px 0 0 var(--ok-edge), inset 0 1px 0 var(--ok-edge), inset 0 -1px 0 var(--ok-edge); }
+  article.solved dt:last-of-type + dd { box-shadow: inset -1px 0 0 var(--ok-edge), inset 0 1px 0 var(--ok-edge), inset 0 -1px 0 var(--ok-edge); }
+  /* 프로젝트 쪽 결정 카드는 칸이 2~3개라 라벨 칸을 좁게(RX082-L3) */
+  .project-body .record dl { grid-template-columns: 96px minmax(0, 1fr); }
+}
+/* 휴대폰: 「원인 · 해결」 라벨을 본문 첫 줄 앞에 붙여 카드를 줄임 — 결과 라벨만 한 줄로 남겨 띄움(RX082-M1) */
+@media (max-width: 639.98px) {
+  article.solved dl { display: flow-root; } /* block 이면 첫 dd 의 위 여백만 dl 밖으로 겹쳐 나가 첫 라벨이 한 줄 내려감 */
+  article.solved dt:not(:last-of-type) { float: left; margin: var(--sp-2) 8px 0 0; line-height: calc(var(--fs-ui) * 1.8); }
+  article.solved dt:not(:last-of-type) + dd { margin-top: var(--sp-2); }
+  article.solved dd::after { content: ""; display: block; clear: both; }
+  /* 결과 면 테두리 — 위 dt · 아래 dd 사이 변은 빼서 한 상자로 */
+  article.solved dt:last-of-type { box-shadow: inset 1px 0 0 var(--ok-edge), inset -1px 0 0 var(--ok-edge), inset 0 1px 0 var(--ok-edge); }
+  article.solved dt:last-of-type + dd { box-shadow: inset 1px 0 0 var(--ok-edge), inset -1px 0 0 var(--ok-edge), inset 0 -1px 0 var(--ok-edge); }
+}
+/* h1 은 짧은 이름, 「—」 뒤는 부제(design-M2 — 경력기술서 .pf-sub 와 같은 꼴) */
+.page-head h1 .h-sub {
+  display: block; margin-top: var(--sp-2); font-size: clamp(17px, 1vw + 13px, 20px); line-height: 1.6;
+  font-weight: 500; letter-spacing: -0.01em; color: var(--post-sub);
+}
+/* 이전 · 다음 프로젝트는 글의 .post-pager 와 같은 칸(design-L8) */
+
+/* 9. 경력기술서 ----------------------------------------------------------- */
+.resume { max-width: 820px; margin: 0 auto; padding-inline: var(--gutter); --r-key: 140px; } /* 요약 머리 · 기술 이름 칸 폭을 하나로(RX093-design) */
+.resume-head { padding: var(--sp-5) 0 var(--sp-4); border-bottom: 2px solid var(--text); }
+@media (min-width: 640px) { .resume-head { padding-top: var(--sp-7); } }
+.resume-head h1 { margin: 0; }
+.resume-head .role { margin: var(--sp-1) 0 0; font-size: var(--fs-lead); color: var(--muted); }
+.contact { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin: var(--sp-3) 0 0; padding: 0; list-style: none; font-size: var(--fs-ui); }
+.contact li { margin: 0; }
+.contact .k { color: var(--muted); margin-right: 6px; font-size: var(--fs-sm); }
+.resume-updated { margin: var(--sp-2) 0 0; } /* 「마지막 수정」 한 줄(감싸개는 RX094 에서 뺐다) */
+.resume section { margin-top: var(--sp-6); }
+.resume h2 {
+  font-size: 20px; margin: 0 0 var(--sp-3); padding-bottom: var(--sp-2); /* 회사 이름(18px)보다 한 단계 위(RX092-design) */
+  border-bottom: 1px solid var(--line); letter-spacing: 0;
+}
+.resume .summary p { margin: var(--sp-2) 0; }
+/* 요약 · 대표 프로젝트를 개조식으로(P-092) — 굵은 머리 + 한 줄 */
+.resume .points { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); font-size: var(--fs-ui); line-height: 1.65; }
+.resume .points li { margin: 0; }
+.resume .points strong { display: block; color: var(--heading); }
+@media (min-width: 640px) { .resume .points { gap: var(--sp-2); } .resume .points li { display: grid; grid-template-columns: var(--r-key) minmax(0, 1fr); gap: var(--sp-4); } .resume .points strong { display: inline; } }
+.r-project .r-points { margin: 0; padding-left: 1.2em; font-size: var(--fs-ui); line-height: 1.65; }
+.resume .r-points li { margin: 0; }
+.resume .r-points li + li { margin-top: 2px; }
+.skills { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
+.skills > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--sp-3); } /* 휴대폰에서도 이름 · 값 2열 — 세로 길이 줄임(RX093-design) */
+.skills dt { padding-top: 1px; }
+.skills dt { font-size: var(--fs-sm); font-weight: 700; color: var(--muted); }
+.skills dd { margin: 0; font-size: var(--fs-ui); }
+.job { padding: var(--sp-3) 0; }
+.job + .job { border-top: 1px solid var(--line); }
+.job-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--sp-4); }
+.job-head h3 { margin: 0; font-size: 18px; }
+.job-head .period { color: var(--muted); font-size: var(--fs-ui); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.job .sub { margin: 2px 0 var(--sp-2); color: var(--muted); font-size: var(--fs-ui); }
+.job > p { font-size: var(--fs-ui); line-height: var(--lh-ui); } /* 회사 소개가 그 아래 프로젝트 설명보다 크지 않게(design-L9) */
+.job ul { margin: var(--sp-2) 0 0; font-size: var(--fs-ui); line-height: 1.7; }
+.job .job-items { list-style: none; padding: 0 0 0 var(--sp-3); border-left: 2px solid var(--line); margin: var(--sp-3) 0 0; display: grid; gap: var(--sp-3); } /* 왼쪽 선 = 이 회사 안의 항목(RX092-design) */
+.ji-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 var(--sp-3); }
+.ji-title { font-weight: 700; }
+.ji-period { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.job-items p { margin: 2px 0 0; }
+.resume .job .job-items li { margin: 0; }
+/* 경력 항목 링크는 글자색 + 옅은 밑줄 — 파란 제목 13개가 한꺼번에 튀지 않게. 밑줄이 남아 색만으로 구분하지 않음(RX093-design) */
+.resume .job-items a { color: var(--heading); }
+.resume .job-items a:hover { color: var(--accent); }
+@media (min-width: 640px) { .resume .job .job-items { gap: var(--sp-4); } }
+.job .ji-sub { margin: 2px 0 0; padding-left: 1.2em; }
+.r-project { padding: var(--sp-4) 0; border-top: 1px solid var(--line); }
+.r-project:first-of-type { border-top: 0; padding-top: 0; }
+.r-project h3 { margin: 0; font-size: 17px; line-height: 1.45; }
+.r-project .meta { margin: 2px 0 var(--sp-2); }
+.r-project dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: var(--fs-ui); line-height: 1.7; }
+.r-project dt { font-weight: 700; color: var(--accent); font-size: var(--fs-sm); margin-top: var(--sp-2); }
+.r-project dd { margin: 0; }
+.r-project dd ul { margin: 0; padding-left: 1.2em; }
+.r-project .r-sum { margin: 0; font-size: var(--fs-ui); line-height: 1.7; }
+.r-project .links { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.resume .r-project .links a { color: var(--muted); } /* 보조 줄 — 본문 불릿보다 가볍게(RX093-design) */
+.resume .r-project .links a:hover { color: var(--accent); }
+.resume .post-list a { padding: var(--sp-2) 0; }
+.resume .post-list .t { font-size: var(--fs-ui); } /* 블로그 글 제목이 경력 항목보다 크게 보이지 않게(RX092-design) */
+.resume .etc { margin: 0; padding-left: 1.2em; font-size: var(--fs-ui); }
+
+/* 9-2. 경력기술서(portfolio.html · P-068) — 이력서와 같은 폭. 프로젝트 칸 클래스는 지시서의 마크업 그대로 --------- */
+.portfolio { max-width: 820px; margin: 0 auto; padding-inline: var(--gutter); }
+.pf-intro { padding: var(--sp-7) 0 var(--sp-4); border-bottom: 2px solid var(--text); }
+.pf-intro h1 { margin: 0; }
+.pf-intro .lead { margin: var(--sp-2) 0 0; }
+.pf-print-head { display: none; } /* 인쇄 때만 — 이름 한 줄 머리 */
+/* 목차 — 회사별 묶음. 프로젝트 링크 | 기간 */
+.pf-toc {
+  margin-top: var(--sp-5); padding: var(--sp-4) var(--sp-5);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.pf-toc h2 { font-size: 16px; margin: 0; }
+.pf-toc h3 { font-size: var(--fs-sm); color: var(--muted); font-weight: 700; margin: var(--sp-3) 0 var(--sp-1); }
+.pf-toc ul { list-style: none; margin: 0; padding: 0; }
+/* 제목 | 기간 — 제목이 길면 제목 칸 안에서 줄을 바꾸고 기간은 오른쪽에 그대로 둔다 */
+.pf-toc li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px var(--sp-2); min-height: 40px; margin: 0; }
+.pf-toc li > a { grid-column: 1; padding: 6px 0; line-height: 1.45; }
+.pf-toc li > .period { grid-column: 2; }
+.pf-toc a { font-weight: 600; }
+.pf-toc .period { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 접는 줄(UX04) — 좁은 화면에서만 보이고 site.js 가 접힌 채 시작한다. 넓은 화면은 줄을 숨기고 늘 펼친다 */
+.pf-toc-fold > summary {
+  display: flex; align-items: center; gap: var(--sp-2); min-height: 44px; margin-top: var(--sp-1);
+  cursor: pointer; list-style: none; font-size: var(--fs-ui); font-weight: 700; color: var(--accent);
+}
+.pf-toc-fold > summary::-webkit-details-marker { display: none; }
+.pf-toc-fold > summary::before { content: "▸"; content: "▸" / ""; color: var(--muted); font-size: 0.85em; transition: transform .15s; }
+.pf-toc-fold[open] > summary::before { transform: rotate(90deg); }
+@media (min-width: 640px) { .pf-toc-fold > summary { display: none; } }
+/* 좁은 화면: 기간은 이름 아래 보조 줄로 — 긴 이름과 기간(둘인 것도)이 좁은 폭을 나눠 쓰지 않게 */
+@media (max-width: 639.98px) {
+  .pf-toc { padding: var(--sp-3) var(--sp-4); }
+  .pf-toc li { display: block; min-height: 0; padding: 3px 0; }
+  .pf-toc li > a { display: block; min-height: 24px; padding: 3px 0; } /* 누르는 영역 24px 이상(WCAG 2.5.8) — 이름 줄만으로 약 28px */
+  .pf-toc li > .period { display: block; white-space: normal; font-size: var(--fs-xs); }
+}
+/* 프로젝트 칸 — 문서 한 장처럼: 머리(번호 · 회사 · 기간 / 제목 · 부제 / 한 줄 / 역할 · 팀 · 기술 · 상태)
+   → 절마다 왼쪽 이름 칸 + 오른쪽 내용(넓은 화면), 해결 과정의 결정은 번호 붙은 칸 */
+.portfolio { counter-reset: pf; }
+.pf-project {
+  counter-increment: pf; counter-reset: dec;
+  margin-top: var(--sp-6); padding: var(--sp-5) var(--sp-4);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  font-size: 16px; line-height: 1.75;
+}
+.pf-head { padding-bottom: var(--sp-4); border-bottom: 2px solid var(--text); }
+.pf-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--sp-2); margin: 0; font-size: var(--fs-sm); }
+.pf-no::before {
+  content: counter(pf, decimal-leading-zero); display: inline-block; min-width: 30px; padding: 1px 8px; border-radius: 999px;
+  background: var(--accent); color: var(--on-accent); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums;
+}
+.pf-company { color: var(--accent); font-weight: 700; }
+.pf-period { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pf-head h2 { margin: var(--sp-3) 0 0; font-size: 24px; line-height: 1.35; letter-spacing: -0.01em; }
+.pf-sub { display: block; margin-top: 4px; font-size: 16px; font-weight: 500; color: var(--lead); letter-spacing: 0; }
+.pf-one { margin: var(--sp-3) 0 0; color: var(--text); }
+.pf-meta { margin: var(--sp-4) 0 0; display: grid; gap: 0; font-size: var(--fs-sm); line-height: var(--lh-ui); border-top: 1px solid var(--line); }
+.pf-meta > div { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: baseline; gap: var(--sp-3); padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pf-meta dt { color: var(--muted); font-weight: 700; }
+.pf-meta dd { margin: 0; }
+.pf-project .pf-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.pf-tags li { margin: 0; padding: 1px 9px; border-radius: 6px; background: var(--tag); color: var(--heading); font-size: 13px; line-height: 1.7; }
+/* 절 */
+.pf-sec { padding: var(--sp-5) 0 var(--sp-4); border-bottom: 1px solid var(--line); }
+.pf-sec:last-of-type { border-bottom: 0; }
+.pf-sec > h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: 700; color: var(--accent); letter-spacing: 0.02em; }
+.pf-body > :first-child { margin-top: 0; }
+.pf-body > :last-child { margin-bottom: 0; }
+.pf-project p { margin: var(--sp-2) 0; }
+.pf-project ul { padding-left: 1.2em; }
+.pf-project li { margin: 4px 0; }
+/* 결정 칸 */
+.pf-dec { counter-increment: dec; margin: var(--sp-3) 0; padding: var(--sp-3) var(--sp-4); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+.pf-dec:first-child { margin-top: 0; }
+.pf-dec > h4 { margin: 0 0 var(--sp-1); font-size: 16px; line-height: 1.5; color: var(--heading); }
+.pf-dec > h4::before { content: "문제 " counter(dec); display: block; margin-bottom: 2px; font-size: var(--fs-xs); font-weight: 700; color: var(--accent); }
+.pf-dec > :last-child { margin-bottom: 0; }
+/* 문제 칸 안의 원인 · 해결 · 결과 머리(RX096) — 프로젝트 쪽 article.solved 와 같은 순서 */
+.pf-k { margin-right: 6px; font-size: var(--fs-sm); font-weight: 700; color: var(--accent); }
+/* 업무 진행 · 배운 점 */
+.pf-sec-process ul { list-style: none; padding: 0; }
+.pf-sec-process li { position: relative; padding-left: 22px; }
+.pf-sec-process li::before { content: ""; position: absolute; left: 4px; top: 0.72em; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+.pf-sec-learned .pf-body { padding-left: var(--sp-3); border-left: 3px solid var(--line-strong); color: var(--lead); }
+.pf-alt { font-size: var(--fs-sm); margin: var(--sp-3) 0; }
+.table-wrap:has(> .pf-alt) { --sc-bg: var(--surface); }
+.table-wrap > .pf-alt { margin: 0; }
+.table-wrap:has(> .pf-alt) { margin: var(--sp-3) 0; }
+.pf-alt th, .pf-alt td { vertical-align: top; text-align: left; }
+.pf-alt td:first-child { font-weight: 600; }
+/* 휴대폰 폭: 대안 표는 행을 카드처럼 쌓고 칸마다 머리글 이름표(data-label — build_site 가 붙임, design-H3-c) */
+@media (max-width: 639px) {
+  .table-wrap:has(> .pf-alt) { overflow: visible; background: none; }
+  .pf-alt, .pf-alt tbody, .pf-alt tr, .pf-alt td { display: block; }
+  .pf-alt thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .pf-alt tr { margin: 0 0 var(--sp-2); padding: var(--sp-2) var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+  .pf-alt tr:last-child { margin-bottom: 0; }
+  .pf-alt td { min-width: 0; padding: 4px 0; border: 0; }
+  .pf-alt td + td { border-top: 1px solid var(--line); }
+  .pf-alt td[data-label]:not(:first-child)::before {
+    content: attr(data-label); display: block; font-size: var(--fs-xs); font-weight: 700; color: var(--muted); line-height: 1.6;
+  }
+}
+.pf-more { margin: 0; padding-top: var(--sp-3); border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--muted); }
+.pf-more .pf-top { float: right; margin-left: var(--sp-3); }
+@media (min-width: 760px) {
+  .pf-project { padding: var(--sp-6) var(--sp-6) var(--sp-5); }
+  .pf-sec { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--sp-4); }
+  .pf-sec > h3 { margin: 4px 0 0; }
+}
+/* 넓은 화면(1280px 부터): 목차를 본문 칸 바깥 왼쪽 여백에 고정(RX095 → RX111).
+   본문(머리 소개 · 프로젝트 칸)은 목차가 없는 너비와 같은 폭(820 − 양쪽 여백)으로 페이지 가운데에 두고,
+   목차는 왼쪽 남는 칸의 오른쪽 끝(본문 옆)에 붙인다 — 목차가 본문 폭을 줄이지 않는다.
+   글의 왼쪽 「주제별 글」 과 같은 모양 — 회사는 펼친 분류, 프로젝트는 그 아래 줄. 지금 읽는 칸은 site.js 가 aria-current.
+   1280px 경계: 왼쪽 칸 = (화면 − 양쪽 여백 64 − 본문 756 − 칸 사이 24 × 2) ÷ 2 ≈ 206px(스크롤 막대 17px 가 있으면 약 198px) —
+   긴 프로젝트 이름도 두 줄 안에 들어가는 폭(1200px 이면 약 166px 로 세 줄이 생긴다). 그보다 좁은 화면은 본문 위 상자 목차 그대로 */
+.pf-project { scroll-margin-top: var(--sp-4); }
+@media (min-width: 1280px) {
+  .portfolio {
+    max-width: none;
+    display: grid; grid-template-columns: minmax(0, 1fr) calc(820px - 2 * var(--gutter)) minmax(0, 1fr);
+    column-gap: var(--sp-5); align-items: start;
+  }
+  .portfolio > .pf-intro { grid-column: 2; grid-row: 1; }
+  .portfolio > .pf-projects { grid-column: 2; grid-row: 2; min-width: 0; }
+  .portfolio > .pf-toc {
+    grid-column: 1; grid-row: 2; justify-self: end; width: 100%; max-width: 220px;
+    position: sticky; top: var(--sp-5); margin-top: var(--sp-6);
+    max-height: calc(100vh - 48px); overflow-y: auto; overscroll-behavior: contain;
+    padding: 0; background: none; border: 0; border-radius: 0;
+  }
+  .pf-toc h2 { margin: 0 0 var(--sp-2) 10px; font-size: 13px; font-weight: 700; color: var(--muted); line-height: 1.5; }
+  .pf-toc-group + .pf-toc-group { margin-top: var(--sp-2); }
+  .pf-toc h3 { margin: 0; padding: 7px 10px; font-size: var(--fs-sm); line-height: 1.5; color: var(--heading); font-weight: 700; }
+  .pf-toc ul { margin: 2px 0 var(--sp-2) 10px; padding-left: var(--sp-3); border-left: 1px solid var(--line-mid); }
+  .pf-toc li { display: block; min-height: 0; }
+  .pf-toc li + li { margin-top: 2px; }
+  .pf-toc li > a { display: block; padding: 6px 10px; font-size: var(--fs-sm); font-weight: 400; line-height: 1.5; color: var(--lead); border-radius: var(--radius-xs); }
+  .pf-toc li > a:hover { color: var(--accent-hover); }
+  .pf-toc li > a[aria-current] { background: var(--accent-soft); color: var(--accent-on-soft); font-weight: 700; }
+  .pf-toc .period { display: none; } /* 기간은 각 칸 머리에 있다 — 좁은 열에서는 이름만 */
+  .pf-more .pf-top { display: none; } /* 목차가 늘 보이므로 「목차로 ↑」 는 필요 없다 */
+}
+
+/* 10. 404 ----------------------------------------------------------------- */
+.not-found { text-align: center; padding-block: var(--sp-8); }
+.not-found .code { font-family: var(--mono); color: var(--muted); font-size: var(--fs-sm); margin: 0; }
+.not-found .btn-row { justify-content: center; }
+
+/* 11. 넓은 화면 ----------------------------------------------------------- */
+@media (min-width: 640px) {
+  :root { --gutter: 24px; }
+  .facts > div { grid-template-columns: 112px minmax(0, 1fr); }
+  .record dl { grid-template-columns: 132px minmax(0, 1fr); }
+  .record dt { padding: 10px 12px 10px 0; }
+  .record dd { padding: 10px 0; border-top: 1px solid var(--line); }
+  .skills > div { grid-template-columns: var(--r-key, 120px) minmax(0, 1fr); gap: var(--sp-4); }
+  .r-project dl { grid-template-columns: 72px minmax(0, 1fr); column-gap: var(--sp-3); }
+  .r-project dt { margin-top: 0; padding-top: 3px; }
+  .site-nav { --nav-gap: 24px; }
+
+  /* 글 목록 — 두 단(왼쪽 검색 · 주제는 세로 목록) */
+  .list-layout { grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-6); }
+  .topic-fold > summary { display: none; } /* 넓은 화면은 접는 줄 없이 늘 펼친 목록(UX01) */
+  .topic-list { flex-direction: column; flex-wrap: nowrap; gap: 0; }
+  .topic-list a { min-height: 0; padding: var(--sp-2) var(--sp-3); border: 0; }
+  .post-rows a { grid-template-columns: minmax(0, 1fr) auto; gap: 6px var(--sp-5); padding: 22px var(--sp-5); }
+  .post-rows .t { font-size: 19px; }
+  .post-rows .period { order: 0; padding-top: 3px; }
+  .post-rows .sub { grid-column: 1 / -1; }
+
+  /* 글 본문 — 이전 글 · 다음 글 두 칸(하나만 있어도 제자리) */
+  .post-pager { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .post-pager .next { grid-column: 2; }
+}
+@media (min-width: 960px) {
+  :root { --gutter: 32px; }
+  .page-head { padding-top: var(--sp-8); }
+  .list-head { padding: var(--sp-8) 0 56px; }
+  .list-layout { grid-template-columns: 220px minmax(0, 1fr); gap: 56px; }
+  .list-search input { font-size: var(--fs-ui); }
+  main { padding-bottom: 96px; }
+
+  /* 글 본문 — 왼쪽 주제별 글 + 글. 오른쪽 차례는 1200px 부터(그 사이는 접는 차례) */
+  .layout { grid-template-columns: 220px minmax(0, 700px); padding-top: var(--sp-7); padding-bottom: 96px; }
+  .post-side { display: block; position: sticky; top: var(--sp-5); max-height: calc(100vh - 48px); overflow-y: auto; }
+  .side-fold { display: none; }
+}
+@media (min-width: 1200px) {
+  .layout { grid-template-columns: 220px minmax(0, 700px) 190px; }
+  .post-toc { display: block; position: sticky; top: var(--sp-5); max-height: calc(100vh - 48px); overflow-y: auto; }
+  .toc-fold { display: none; } /* 넓은 화면은 양옆 칸 */
+  .layout article .to-toc { display: none; } /* 오른쪽 차례가 늘 보인다 */
+}
+
+/* 12. 움직임 줄이기 ------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+/* 13. 인쇄 — 경력기술서 A4 기준, 다른 페이지도 읽히게 ---------------------- */
+@page { size: A4; margin: 14mm 16mm; }
+@media print {
+  :root {
+    --bg: #ffffff; --surface: #ffffff; --text: #111111; --muted: #444444;
+    --line: #cccccc; --line-strong: #888888; --accent: #1f47b8; --accent-soft: #ffffff;
+    --code-bg: #f5f5f5; --code-text: #111111; --tag: #f0f0f0; --warn: #8a4b00;
+    --fs-body: 10.5pt; --fs-ui: 10pt; --fs-sm: 9pt; --fs-xs: 8.5pt;
+  }
+  body { line-height: 1.55; }
+  /* 「마지막 수정 날짜」 는 남긴다(설계 11절) */
+  .site-header, .site-footer, .skip-link, .post-toc, .post-side, .fold-all, .list-side,
+  .post-nav, .post-pager, .pager, .breadcrumb, .no-print, .toc-fold, .to-toc, .next-read, h2 .self, .vis-tools { display: none !important; }
+  a { color: var(--text); text-decoration: none; }
+  .card, .record, article.solved, .pdr > li, details.qa, .learned details { break-inside: avoid; box-shadow: none; }
+  details > summary::before { display: none; }
+  pre { white-space: pre-wrap; overflow: visible; }
+  .layout { display: block; padding: 0; }
+  .table-wrap { overflow: visible; }
+  h2, h3 { break-after: avoid; }
+
+  /* 경력기술서 */
+  .resume { max-width: none; padding: 0; }
+  .resume-head { padding-top: 0; }
+  .resume-head h1 { font-size: 20pt; }
+  .resume section { margin-top: 7mm; }
+  .resume h2 { font-size: 12pt; }
+  .r-project, .job li, .job-items > li { break-inside: avoid; }
+  .job-head, .job .sub { break-after: avoid; }
+  .r-project h3, .job-head h3 { font-size: 11pt; }
+  .contact a::after { content: none; }
+
+  /* 경력기술서 — 브라우저에서 직접 인쇄할 때: 이름 한 줄 머리 뒤 바로 본문, 프로젝트마다 새 쪽 */
+  .portfolio { max-width: none; padding: 0; display: block; }
+  .pf-intro, .pf-toc, .pf-more { display: none !important; }
+  .pf-print-head { display: block; margin: 0 0 4mm; padding-bottom: 2mm; border-bottom: 1px solid var(--text); font-size: 9pt; color: var(--muted); }
+  .pf-project { break-before: page; margin-top: 0; padding: 0; border: 0; border-radius: 0; background: none; font-size: 10pt; line-height: 1.55; }
+  .pf-project:first-of-type { break-before: auto; }
+  .pf-no::before { background: none; color: var(--text); border: 1px solid var(--text); padding: 0 5px; }
+  .pf-head h2 { font-size: 15pt; margin-top: 2mm; }
+  .pf-sub { font-size: 10.5pt; }
+  .pf-tags li { background: none; border: 1px solid var(--line); font-size: 8.5pt; }
+  .pf-sec { display: grid; grid-template-columns: 20mm minmax(0, 1fr); gap: 4mm; padding: 3.5mm 0 3mm; }
+  .pf-sec > h3 { font-size: 9.5pt; margin: 0.5mm 0 0; }
+  .pf-dec { background: none; padding: 2mm 3mm; margin: 2mm 0; box-decoration-break: clone; }
+  .pf-dec > h4 { break-inside: avoid; } /* 「문제 N」 과 제목이 쪽 사이에서 갈라지지 않게 — 칸 전체는 끊어도 된다(통째로 넘기면 쪽마다 큰 빈칸이 생김) */
+  .pf-sec-process li::before { width: 6px; height: 6px; top: 0.62em; }
+  .pf-dec > h4 { font-size: 10.5pt; }
+  .pf-project p { margin: 1.5mm 0; }
+  .pf-head, .pf-dec > h4 { break-after: avoid; }
+  .pf-meta, .pf-alt { break-inside: avoid; }
+}

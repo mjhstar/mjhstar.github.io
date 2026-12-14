@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>클라우드 · 단지 서버 통신 구조 개선 · 기술 노트</title>
+<meta name="description" content="아파트 IoT 플랫폼에서 클라우드와 단지 온프레미스 서버 사이의 쓰기 요청을 ActiveMQ 메시징으로 모으고, 단지 ID별 큐와 Apache Camel 브리지로 한 단지의 장애가 다른 단지로 번지지 않게 바꾼 과정입니다.">
+<meta property="og:title" content="클라우드 · 단지 서버 통신 구조 개선">
+<meta property="og:description" content="아파트 IoT 플랫폼에서 클라우드와 단지 온프레미스 서버 사이의 쓰기 요청을 ActiveMQ 메시징으로 모으고, 단지 ID별 큐와 Apache Camel 브리지로 한 단지의 장애가 다른 단지로 번지지 않게 바꾼 과정입니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li class="is-open"><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a><ul>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체</a></li>
+      <li><a href="외부-API-연동-회복탄력성.html">외부&#8288;·<wbr>내부 API 연동 장애 대응</a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html">서비스 간 이벤트 전달</a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html" aria-current="page">클라우드&nbsp;· 단지 서버 통신 구조 개선</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=distributed">분산 시스템</a><span class="period"><span class="k">작업 기간</span> 2021.11&nbsp;– 2022.05</span><span class="ctx">아파트 IoT 플랫폼</span></p>
+  <h1>클라우드&nbsp;· 단지 서버 통신 구조 개선</h1>
+  <p class="post-sub">쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리</p>
+  <ul class="tags"><li>ActiveMQ</li><li>Apache Camel</li><li>Virtual Topic</li><li>Dead Letter Channel</li><li>장애 격리</li><li>Kotlin</li><li>Spring Boot</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 한 단지의 장애가 전체 단지로 번졌다</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#검증">검증&nbsp;— 네트워크가 끊긴 단지에서 확인한 것</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">아파트 IoT 플랫폼에서 한 단지의 장애가 다른 단지로 번지지 않도록 클라우드와 단지 서버 사이의 통신 구조를 개선하면서 겪은 문제와 해결 과정을 정리했습니다. 이 플랫폼은 클라우드 서버 하나가 여러 아파트 단지의 온프레미스 서버와 통신하는 구조였습니다. 한 단지의 장비 응답이 늦어지자 클라우드의 연결이 그 단지에 묶이고, 다른 단지까지 함께 멈추는 장애가 있었습니다. 그 뒤 쓰기 요청을 ActiveMQ 메시지로 통합하고, 단지 ID별 큐와 Apache Camel 브리지로 단지마다 통신을 분리했습니다. 3명이 함께 한 작업이고, 저는 시니어 개발자의 조언을 받으며 장비 연결부터 클라우드까지의 통신 구조 리디자인을 주도했습니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li class="is-open"><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a><ul>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체</a></li>
+      <li><a href="외부-API-연동-회복탄력성.html">외부&#8288;·<wbr>내부 API 연동 장애 대응</a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html">서비스 간 이벤트 전달</a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html" aria-current="page">클라우드&nbsp;· 단지 서버 통신 구조 개선</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 한 단지의 장애가 전체 단지로 번졌다<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>플랫폼은 2개 계층으로 구성돼 있었습니다. 클라우드에는 입주민 앱&nbsp;· 관리자 화면이 사용하는 서비스가 있고, 각 단지에는 출입문&nbsp;· 키오스크&nbsp;· 주차 장비 같은 현장 장비와 직접 통신하는 온프레미스 서버(이하 단지 서버)&#8288;가 있습니다. 입주민이 앱에서 무언가를 변경하면 클라우드가 받아서 그 단지 서버로 전달하고, 현장에서 발생한 출입&nbsp;· 사용 이력은 반대로 단지 서버에서 클라우드로 전송됩니다.</p>
+  <p>처음에는 클라우드와 단지 서버가 REST 호출과 메시지를 함께 사용하고 있었습니다. 클라우드가 단지 서버의 API를 직접 호출하는 경로가 많았고, 단지 서버도 클라우드 API를 직접 호출했습니다. 단지 서버 쪽에는 클라우드 호출이 실패하면 요청 경로&nbsp;· 본문&nbsp;· 응답 코드를 실패 이력으로 남기는 코드가 있었는데, 실패를 기록할 뿐 재전송하는 장치는 아니었습니다.</p>
+  <p>문제가 드러난 계기는 장애였습니다. 한 단지에서 장비 응답이 늦어지면서 그 단지로 가는 호출이 응답을 기다린 채 쌓였고, 클라우드의 커넥션 풀이 그 호출로 가득 찼습니다. 커넥션을 얻지 못한 다른 단지의 요청도 함께 멈췄고, 결과적으로 한 단지의 문제로 다른 단지들이 모두 동작하지 않았습니다. 당시 커뮤니티 시설 기능을 사용하는 단지가 4곳, 출입(BLE) 호출을 사용하는 단지가 수십 곳이었습니다. 클라우드와 단지가 서로의 응답을 기다리는 구조라서 어느 한쪽이 느려지면 전체가 영향을 받았습니다.</p>
+  <p>목표는 2가지였습니다. 한 단지의 장애가 다른 단지로 번지지 않게 하는 것, 그리고 클라우드와 단지 사이의 네트워크가 끊겨도 각 단지가 인증&nbsp;· 장비 동작을 계속하는 것입니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>동기 호출로 장애가 퍼지는 경로</h3>
+  <p>REST 호출은 호출한 쪽이 응답을 받을 때까지 스레드와 커넥션을 점유합니다. 여러 대상이 커넥션 풀 하나를 공유하면, 가장 느린 대상이 풀을 차지하고 나머지 대상의 요청은 풀이 빌 때까지 기다립니다. 타임아웃을 짧게 잡거나 대상별로 풀을 분리하면 피해 범위를 줄일 수 있지만, 상대가 응답하지 않는 동안 요청을 어떻게 처리할지는 여전히 호출한 쪽이 정해야 합니다. 이 부분은 다른 프로젝트에서 타임아웃&nbsp;· 대상별 자원 분리로 다룬 내용을 <a href="외부-API-연동-회복탄력성.html">외부 API 연동 장애 대응</a> 글에 정리했습니다.</p>
+  <p>메시지 브로커를 사이에 두면 보내는 쪽은 브로커에 넣는 순간 처리를 마칩니다. 받는 쪽이 느리거나 꺼져 있으면 메시지는 브로커에 쌓여 있다가 받는 쪽이 복구됐을 때 전달됩니다. 대신 보내는 쪽은 처리 결과를 바로 알 수 없고, 같은 메시지가 두&nbsp;번 오거나 늦게 오는 경우를 받는 쪽이 처리해야 합니다.</p>
+  <h3>ActiveMQ Virtual Topic</h3>
+  <p>ActiveMQ에서 <code>VirtualTopic.</code>으로 시작하는 토픽에 메시지를 발행하면 그 토픽을 구독하는 소비자마다 <code>Consumer.&lt;소비자 이름&gt;.VirtualTopic.&lt;토픽&gt;</code> 형태의 실제 큐가 생깁니다. 보내는 쪽은 토픽처럼 한&nbsp;번 보내고, 받는 쪽은 각자의 큐에서 꺼냅니다. 큐이기 때문에 같은 이름으로 여러 소비자를 연결해 부하를 분산할 수 있고, 큐에 쌓인 메시지 수를 확인할 수 있습니다. 이 구조에서는 단지마다 소비자 이름을 다르게 지정하면 단지마다 큐가 따로 생깁니다.</p>
+  <h3>Apache Camel의 Dead Letter Channel</h3>
+  <p>Apache Camel은 한 엔드포인트에서 메시지를 받아 다른 엔드포인트로 전달하는 라우트를 코드로 정의하는 통합 프레임워크입니다. 라우트 처리 중 예외가 나면 오류 처리기가 재전달을 시도합니다. Dead Letter Channel은 재전달 시도가 모두 실패한 경우에만 메시지를 지정한 실패 메시지 보관 위치(dead letter)&#8288;로 옮깁니다.</p>
+  <p>재전달 간격은 <code>delayPattern</code>으로 정합니다. <code>5:1000;10:5000</code>처럼 “몇 번째 시도부터 : 몇 ms 대기” 묶음을 세미콜론으로 이어 붙이는 형식입니다. Camel 오류 처리기는 최대 재전달 횟수를 -1로 두면 끝없이 재시도합니다.</p>
+  <h3>ActiveMQ failover 전송</h3>
+  <p>브로커 연결 자체가 끊겼을 때는 ActiveMQ 클라이언트의 failover 전송이 다시 연결합니다. failover 전송은 기본으로 재연결 간격을 점점 늘려 최대 30초까지 기다리고, ActiveMQ 5.6부터는 재연결 시도 횟수에 제한이 없습니다(ActiveMQ 문서). 메시지 단위 재전달(Camel)&#8288;과 연결 단위 재연결(failover)&#8288;은 서로 다른 계층에서 동작합니다. 아래 구조는 이 둘을 함께 사용합니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <p>제가 설계를 주도해 바꾼 구조를 먼저 그림으로 보여 주고, 주요 결정과 장애 복구 방식을 이어서 적습니다.</p>
+  <div class="diagram"><pre tabindex="0" class="art">
+[클라우드 서비스들]
+ │ 발행
+ ▼
+[클라우드 브로커] (관리형 ActiveMQ, 이중화)
+ │  VirtualTopic.&lt;단지ID&gt;.&lt;이벤트&gt;
+ │  → 단지마다 별도 큐:
+ │    Consumer.&lt;단지ID&gt;-브리지.VirtualTopic.&lt;단지ID&gt;.&gt;
+ │
+ ├─▶ 단지 A 브리지(Camel) ─▶ 단지 A 로컬 브로커 ─▶ 단지 서비스들
+ ├─▶ 단지 B 브리지(Camel) ─▶ 단지 B 로컬 브로커 ─▶ 단지 서비스들
+ └─▶ ...
+단지 서비스들(주차 · 출입 · 키오스크)이 각자 큐에서 소비
+
+반대 방향:
+  단지 서비스 → 로컬 브로커 VirtualTopic.&lt;클라우드 구역&gt;.&lt;이벤트&gt;
+  → 단지 브리지 → 클라우드 브로커 → 클라우드 서비스
+</pre></div>
+
+  <h3>1. 쓰기 요청은 모두 메시지로</h3>
+  <p>생성&nbsp;· 수정&nbsp;· 삭제(CUD) 요청은 모두 메시지로 전송하도록 통일했습니다. 입주민이 시설 예약을 생성하거나 관리자가 방문 차량 정책을 변경하면, 클라우드 서비스는 단지 서버를 직접 호출하지 않고 “대상 단지 ID + 이벤트 종류”로 정한 토픽에 이벤트를 발행합니다. 단지에서 생긴 입출차&nbsp;· 출입 이력도 같은 방식으로 클라우드 구역 토픽에 발행합니다. 모든 메시지에는 명령 ID, 이벤트 ID, 이벤트 종류, 발생 시각, 발행한 서비스 이름, 본문을 공통 필드로 넣었습니다. 사용자 동작 하나에서 이어지는 여러 이벤트는 같은 명령 ID를 사용해서 나중에 한 흐름으로 추적할 수 있게 했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 이벤트 발행: 대상 단지 토픽으로 보내고 발행 이력을 남기는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">발행(본문, 대상 구역, 이벤트 종류):
+</span><span class="ln" style="--i:2">  메시지 = 공통 필드 채우기(
+</span><span class="ln" style="--i:4">    명령 ID, 새 이벤트 ID, 이벤트 종류, 현재 시각, 서비스 이름, 본문)
+</span><span class="ln" style="--i:2">  토픽 = "VirtualTopic." + 대상 구역 + "." + 이벤트 종류
+</span><span class="ln" style="--i:2">  이력 = 발행 이력(토픽, 메시지, 상태 = 발행됨)
+</span><span class="ln" style="--i:2">  시도:
+</span><span class="ln" style="--i:4">    브로커에 메시지 전송
+</span><span class="ln" style="--i:2">  실패하면:
+</span><span class="ln" style="--i:4">    이력 상태 = 발행 실패
+</span><span class="ln" style="--i:2">  이력 저장
+</span><span class="ln" style="--i:2">  발행 결과(성공 여부) 반환</span></code></pre>
+
+  <h3>2. 장비 제어는 REST로 남김</h3>
+  <p>모든 통신을 메시지로 전환하지는 않았습니다. 앱에서 문을 열거나 장비를 바로 움직이는 제어 요청은 단지 서버의 게이트웨이를 거치는 REST 호출로 남겼습니다. 사용자가 버튼을 누르고 결과를 바로 기다리는 요청이라, 브로커에 넣고 나중에 처리되는 방식으로는 화면에 성공&nbsp;· 실패를 보여 줄 수 없다고 판단했습니다. 이 판단의 근거와 감수한 점은 아래 결정&nbsp;2에 적었습니다.</p>
+
+  <h3>3. 단지 ID별 큐로 격리</h3>
+  <p>클라우드 브로커에서 단지로 가는 메시지는 토픽 이름에 단지 ID가 들어갑니다. 각 단지의 브리지는 자기 단지 ID로 시작하는 토픽만 구독하고, 소비자 이름에도 단지 ID를 넣었습니다. 그래서 클라우드 브로커에는 단지마다 별도의 큐가 생깁니다. 단지 A의 브리지가 멈추거나 네트워크가 끊기면 단지 A의 큐에만 메시지가 쌓이고, 단지 B의 큐는 그대로 소비됩니다. REST 구조에서 커넥션 풀 하나를 모든 단지가 공유하던 것과 달리, 느린 단지가 다른 단지의 자원을 차지할 경로가 없습니다.</p>
+
+  <h3>4. Camel 브리지&nbsp;— 두 브로커 사이 중계</h3>
+  <p>각 단지 서버에는 로컬 ActiveMQ 브로커와 Camel 브리지가 함께 실행됩니다. 단지 서비스들은 로컬 브로커에만 연결하고, 클라우드 브로커와의 연결은 브리지가 맡습니다.</p>
+  <p>브리지는 두 방향의 라우트를 둡니다. 클라우드&nbsp;→ 단지 라우트는 클라우드 브로커의 자기 단지 큐에서 메시지를 꺼내, 원래 토픽 이름을 그대로 사용해 로컬 브로커에 다시 발행합니다. 단지&nbsp;→ 클라우드 라우트는 그 반대입니다. 단지 ID와 브로커 접속 정보는 이미지에 넣지 않고 단지 서버의 설정 파일에서 읽어서, 같은 브리지 이미지를 모든 단지에 그대로 배포할 수 있게 했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 단지 브리지: 클라우드의 자기 단지 큐를 로컬 브로커로 전달하는 라우트</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">시작 시:
+</span><span class="ln" style="--i:2">  단지 ID, 브로커 접속 정보를 단지 서버 설정 파일에서 읽음
+</span><span class="ln" style="--i:2">  dead letter 대상 = 단지 ID 전용 dead letter 토픽
+</span><span class="ln">
+</span><span class="ln">오류 처리기:
+</span><span class="ln" style="--i:2">  dead letter channel(대상 = 위 토픽)
+</span><span class="ln" style="--i:2">  재전달 횟수 = 무제한
+</span><span class="ln" style="--i:2">  재전달 간격 = 첫 재시도부터 일정 간격
+</span><span class="ln">
+</span><span class="ln">라우트(클라우드 → 단지):
+</span><span class="ln" style="--i:2">  클라우드 브로커의 큐
+</span><span class="ln" style="--i:4">    "Consumer.{단지 ID}-브리지.VirtualTopic.{단지 ID}.&gt;" 에서 수신
+</span><span class="ln" style="--i:2">  메시지의 원래 목적지(토픽 이름)를 꺼냄
+</span><span class="ln" style="--i:2">  로컬 브로커의 같은 이름 토픽으로 발행
+</span><span class="ln">
+</span><span class="ln">라우트(단지 → 클라우드): 방향만 반대, 클라우드 구역 토픽을 중계</span></code></pre>
+  <p>두 브로커 연결은 모두 트랜잭션 세션으로 열었습니다. 로컬 브로커로 다시 발행하는 데 실패하면 원래 큐의 메시지는 확인(ack)&#8288;되지 않고 남아서 재전달 대상이 됩니다. 커넥션 풀과 동시 소비자 수도 브리지 쪽 설정으로 정했습니다.</p>
+
+  <h3>5. 재연결과 재전달</h3>
+  <p>단지 네트워크는 품질이 일정하지 않았고, 현장 장애를 개발팀이 바로 조치할 수도 없었습니다. 그래서 끊기지 않게 만드는 것보다 끊겼다가 복구됐을 때 밀린 메시지가 이어서 전달되는 것을 목표로 했습니다.</p>
+  <p>연결 수준에서는 브로커 주소를 failover 형식으로 지정해 클라이언트가 스스로 재연결하게 했고, 클라우드 브로커는 이중화된 주소 2개를 함께 지정했습니다. 메시지 수준에서는 Camel 오류 처리기에 <code>delayPattern</code>을 설정했습니다. 처음 설계에서는 재시도 간격을 1초, 2초, 4초, 8초로 늘려 가도록 정했고, 최종 브리지 설정은 첫 재시도부터 3초 간격으로 끝없이 재전달하는 형태였습니다. 재시도 횟수를 무제한으로 둔 이유와 감수한 점은 결정&nbsp;3에 적었습니다.</p>
+
+  <h3>6. 이벤트 이력과 수동 재처리</h3>
+  <p>메시지 방식으로 전환하면 “요청이 어디까지 갔는가”를 응답 코드로 알 수 없습니다. 그래서 발행하는 쪽과 받는 쪽이 모두 이벤트 이력을 남기게 했습니다. 이력에는 토픽, 명령 ID, 이벤트 ID, 이벤트 종류, 본문과 함께 상태를 둡니다. 발행 쪽은 발행에 성공했는지 실패했는지를, 받는 쪽은 받기만 했는지&nbsp;· 처리 중인지&nbsp;· 무시했는지&nbsp;· 처리에 실패했는지&nbsp;· 끝났는지를 기록합니다.</p>
+  <p>받는 쪽은 메시지를 받자마자 수신 이력을 먼저 저장하고, 처리가 끝나면 결과에 따라 상태를 변경합니다. 이미 반영된 데이터를 다시 받으면 무시한 것으로 기록합니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 단지 서비스 수신: 이력을 먼저 남기고 처리 결과로 상태를 변경하는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">메시지 수신(메시지):
+</span><span class="ln" style="--i:2">  이벤트 = 공통 필드 읽기(메시지)
+</span><span class="ln" style="--i:2">  이력 = 수신 이력 저장(토픽, 이벤트, 상태 = 수신됨)
+</span><span class="ln" style="--i:2">  결과 = 이벤트 종류에 맞는 처리기 호출
+</span><span class="ln" style="--i:4">    (대상이 이미 있거나 없으면 → 무시됨, 반영했으면 → 완료)
+</span><span class="ln" style="--i:2">  이력 상태 = 결과</span></code></pre>
+  <p>실패한 메시지의 재처리는 자동화하지 않았습니다. 재처리 정책까지 자동화하기에는 당시 인력이 부족했고, 실패 건수도 사람이 보고 판단할 수 있는 규모였습니다. 개발자가 이력에서 실패&nbsp;· 미처리 이벤트를 찾아 다시 발행하거나, 이벤트 ID를 넘겨 미처리 메시지만 다시 처리하는 관리용 API를 사용하는 방식으로 운영했습니다.</p>
+
+  <div class="callout"><span class="label">설계 포인트</span><p>격리의 단위는 단지였습니다. 토픽 이름, 소비자 이름, dead letter 토픽 이름에 모두 단지 ID가 들어가서, 한 단지에서 생긴 지연&nbsp;· 실패&nbsp;· 미처리 메시지가 그 단지의 큐와 이력 안에만 남습니다.</p></div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="검증">검증&nbsp;— 네트워크가 끊긴 단지에서 확인한 것<a class="self" href="#검증" aria-label="이 절의 주소"></a></h2>
+  <p>구조를 변경한 뒤 클라우드와 단지 사이의 네트워크가 끊긴 상황을 운영 중에 겪었습니다. 그동안 단지 서버의 인증&nbsp;· 장비 동작은 정상이었고, 클라우드 화면에는 그 단지의 이력이 보이지 않았습니다. 네트워크가 복구되자 단지 로컬 브로커에 쌓여 있던 이력이 클라우드로 한꺼번에 전달됐고, 다른 단지는 그동안 영향을 받지 않았습니다. “끊겨도 단지는 동작하고, 복구되면 이어서 전달된다”는 구조 변경의 목적이 운영 중에 그대로 확인된 사례였습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>결정은 3가지입니다.</p>
+  <ol>
+    <li>쓰기 요청을 REST 대신 메시지로 통일하고, 격리 단위를 단지 ID로 정한 것</li>
+    <li>장비 제어 요청은 메시지로 전환하지 않고 REST로 남긴 것</li>
+    <li>브리지의 재전달을 횟수 제한 없이 두고, 실패 처리는 이력과 수동 재처리로 한 것</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 쓰기 요청은 메시지로, 격리 단위는 단지 ID별 큐로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>클라우드 하나가 수십 개 단지와 통신했고, 한 단지의 장비 지연이 클라우드 커넥션 풀을 채워 전체 단지가 멈춘 장애가 있었습니다(사례&nbsp;1). 일부 기능은 이미 ActiveMQ를 사용하고 있었고, 클라우드에는 관리형 ActiveMQ 브로커가 있었습니다.</dd>
+      <dt class="key">선택</dt><dd>CUD 요청을 모두 이벤트 메시지로 전환하고, 토픽 이름과 소비자 이름에 단지 ID를 넣어 단지마다 별도 큐에서 소비하게 했습니다.</dd>
+      <dt class="key">근거</dt><dd>원인이 “느린 대상 하나가 공용 자원을 차지”하는 것이라, 보내는 쪽이 받는 쪽을 기다리지 않는 구조가 필요했습니다. Virtual Topic은 소비자마다 실제 큐를 생성하므로, 소비자 이름에 단지 ID를 넣으면 단지마다 큐가 따로 생깁니다. 브로커가 이미 운영 중이라 새 인프라도 필요 없었습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>REST 유지 + 타임아웃 단축&nbsp;· 단지별 커넥션 풀 분리</strong>&nbsp;— 피해 범위는 줄지만, 네트워크가 끊긴 동안의 요청은 결국 실패하고 재전송하는 장치를 따로 구현해야 함</li>
+        <li><strong>단지 구분 없는 공용 토픽 + 받는 쪽 필터링</strong>&nbsp;— 한 단지가 소비를 멈추면 그 단지 몫을 어디에 쌓을지 애매하고, 단지별 적체를 볼 수 없었음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>보내는 쪽은 처리 결과를 바로 알 수 없고, 클라우드 화면에 반영되기까지 지연이 생깁니다. 같은 메시지가 다시 오거나 순서가 뒤바뀌는 경우를 받는 쪽이 처리해야 했고, 서비스마다 이벤트 이력 테이블이 하나씩 늘었습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>같은 구조를 선택하되, 단지별 큐에 메시지가 쌓이면 알림을 보내는 모니터링을 처음부터 함께 구축하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 장비 제어는 REST로 남김</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>문 열기 같은 제어 요청은 사용자가 앱에서 버튼을 누르고 결과를 기다립니다.</dd>
+      <dt class="key">선택</dt><dd>데이터 변경(CUD)&#8288;은 메시지로, 즉시 응답이 필요한 장비 제어는 REST로 구분했습니다.</dd>
+      <dt class="key">근거</dt><dd>메시지로 전송하면 장비가 실제로 동작했는지 사용자 화면에 바로 표시할 수 없고, 몇 초 뒤에 문이 열리는 것은 사용자에게 실패와 같습니다. 네트워크가 복구된 뒤 제어가 늦게 실행되면 오히려 위험할 수 있다고 판단했습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>제어도 메시지 + 응답 큐로 요청&nbsp;· 응답 구현</strong>&nbsp;— 응답 대기&nbsp;· 타임아웃&nbsp;· 늦게 온 응답 처리를 직접 구현해야 하고, 결국 동기 호출과 같은 대기가 생김</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>통신 방식이 두&nbsp;가지라 새 기능마다 어느 쪽인지 정해야 했고, 제어 경로는 여전히 단지 응답 지연의 영향을 받습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>구분 기준(사용자가 결과를 기다리는가, 늦게 실행돼도 되는가)&#8288;을 문서로 남기려고 합니다. 기준이 공유되지 않아 기능마다 같은 논의를 반복했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 브리지 재전달은 횟수 제한 없이, 실패 추적은 이력과 수동 재처리로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>브리지가 실패하는 주된 이유는 메시지 내용이 아니라 상대 브로커와의 연결이었고, 네트워크 단절은 길게 이어질 수 있었습니다. 재처리 자동화에 투입할 인력은 없었습니다.</dd>
+      <dt class="key">선택</dt><dd>Camel 오류 처리기를 dead letter channel로 두되 재전달 횟수를 무제한으로 하고, 간격은 <code>delayPattern</code>으로 정했습니다. 서비스 안에서 처리하다 실패한 메시지는 이벤트 이력에 남기고, 개발자가 이력을 보고 다시 발행했습니다.</dd>
+      <dt class="key">근거</dt><dd>dead letter channel은 재전달이 모두 실패해야 메시지를 옮깁니다. 재전달 횟수를 제한하면 연결 문제로 실패한 메시지도 몇 번 만에 dead letter로 넘어가고, 네트워크가 복구돼도 사람이 직접 꺼내야 합니다. 무제한 재전달로 둔 덕분에 네트워크 복구 뒤 밀린 이력이 자동으로 전달됐습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>재전달 횟수 제한 + dead letter 큐 자동 재처리</strong>&nbsp;— 연결 실패와 내용 오류를 구분하는 규칙과 재처리 스케줄러를 구현해야 함</li>
+        <li><strong>메시지마다 처리 결과를 받는 확인 방식</strong>&nbsp;— 결정&nbsp;2와 같은 이유로 대기가 다시 생김</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>브리지에서 dead letter 토픽으로 넘어가는 일이 사실상 없어서, 내용이 잘못된 메시지가 계속 실패하면 같은 큐의 뒤 메시지가 밀릴 수 있습니다. 이력을 누군가 보지 않으면 미처리 메시지가 그대로 남습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>연결 오류만 무제한으로 재시도하고, 직렬화&nbsp;· 형식 오류는 몇 번 뒤 dead letter로 보내도록 예외 종류별로 정책을 분리하려고 합니다. 미처리 이력이 오래 남으면 알림도 발송하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 클라우드가 여러 단지 서버를 REST로 직접 호출하는 구조로 운영하던 중, 한 단지의 장비 지연으로 다른 단지들까지 모두 멈춤</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>클라우드 서버 하나가 여러 아파트 단지의 단지 서버와 통신하는 플랫폼을 운영하고 있었고, 클라우드가 단지 서버의 API를 REST로 직접 호출하는 경로가 많았습니다. 당시 커뮤니티 시설 기능을 사용하는 단지가 4곳, 출입(BLE) 호출을 사용하는 단지가 수십 곳이었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>한 단지에서 장비 오류가 난 뒤, 그 단지와 관계없는 다른 단지의 앱 기능과 출입 요청까지 모두 응답하지 않았습니다. 그 단지 장비가 늦게 응답하는 동안 다른 단지들의 서비스가 함께 멈췄습니다.</dd>
+      <dt class="key">원인</dt><dd>모든 단지 호출이 클라우드의 같은 커넥션 풀을 사용했습니다. 한 단지 호출이 응답을 기다리며 쌓여 풀을 채우자 다른 단지 호출은 커넥션을 얻지 못했습니다. 근본 원인은 클라우드와 단지가 서로의 응답을 기다리는 구조였습니다.</dd>
+      <dt class="key">해결</dt><dd>이 장애를 계기로 통신 구조 개선을 시작했습니다. 쓰기 요청을 메시지로 전환하고 단지 ID별 큐와 단지별 브리지로 경로를 분리했고(결정&nbsp;1), 즉시 응답이 필요한 장비 제어만 REST로 남겼습니다(결정&nbsp;2). 구조를 변경한 뒤 한 단지의 네트워크가 끊겼을 때 다른 단지는 영향을 받지 않았고, 복구 뒤 밀린 이력이 자동으로 전달됐습니다(위 “검증”).</dd>
+      <dt class="key">결과</dt><dd>단지별 큐와 이벤트 이력으로 어느 단지에서 무엇이 밀렸는지 볼 수 있게 됐습니다. 미처리 이벤트는 이벤트 ID로 골라 다시 처리할 수 있습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>현장 네트워크가 불안정한 서비스에서는 빠른 응답보다 장애 격리를 먼저 봐야 했습니다.</summary><p>장애의 원인은 한 단지의 장비였지만 피해는 모든 단지가 입었습니다. 평균 응답 시간은 괜찮았는데 한 대상이 느려질 때 전체가 함께 멈췄습니다. 이후로 분산 환경을 설계할 때는 평균 성능보다 실패가 어디까지 번지는지를 먼저 따져 봅니다.</p></details>
+    <details><summary>재시도를 어디까지 자동으로 할지는 실패의 종류로 정해야 합니다.</summary><p>연결 실패는 연결이 복구되면 해결되지만, 형식이 잘못된 메시지는 몇 번을 재전송해도 실패합니다. 둘을 같은 정책으로 묶어 무제한 재전달로 두었더니, 연결 복구에는 잘 맞았지만 내용 오류에는 dead letter가 동작하지 않는 구조가 됐습니다.</p></details>
+    <details><summary>모든 요청을 비동기로 전환하는 것이 답은 아니었습니다.</summary><p>사용자가 결과를 기다리는 장비 제어는 REST로 남겼습니다. “사용자가 지금 결과를 봐야 하는가, 늦게 실행돼도 괜찮은가”라는 두 질문으로 통신 방식을 구분하는 습관이 이때 생겼습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://activemq.apache.org/components/classic/documentation/virtual-destinations">Apache ActiveMQ Classic&nbsp;— Virtual Destinations</a>&nbsp;— Virtual Topic 이름 규칙과 소비자별 큐가 생기는 방식</li>
+    <li><a href="https://activemq.apache.org/components/classic/documentation/failover-transport-reference">Apache ActiveMQ Classic&nbsp;— Failover Transport Reference</a>&nbsp;— 재연결 지수 백오프와 재연결 횟수 기본값</li>
+    <li><a href="https://camel.apache.org/components/4.22.x/eips/dead-letter-channel.html">Apache Camel&nbsp;— Dead Letter Channel</a>&nbsp;— delayPattern 형식, 재전달이 모두 실패해야 dead letter로 옮긴다는 동작</li>
+    <li><a href="https://camel.apache.org/manual/error-handler.html">Apache Camel&nbsp;— Error Handler</a>&nbsp;— maximumRedeliveries를 -1로 두면 끝없이 재시도한다는 설명</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="제조사별-장비-연동-인터페이스와-팩토리.html"><span class="t">제조사마다 다른 장비 연동&nbsp;— 인터페이스와 팩토리로 나누기</span><span class="meta">아키텍처&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.08&nbsp;– 2021.11&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin, Spring Boot, ActiveMQ</span></a></li>
+      <li><a href="MCP-서버-직접-구현.html"><span class="t">Spring Boot 안에 MCP 서버 직접 구현&nbsp;— stateless JSON-&#8288;RPC, 키별 도구 목록, OAuth 인가 서버</span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.09&nbsp;– 2026.11&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin, Spring Boot</span></a></li>
+      <li><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html"><span class="t">BLE 스마트 출입&nbsp;— Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기</span><span class="meta">네트워크&nbsp;· IoT&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.03&nbsp;– 2021.04&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin, Spring Boot</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=distributed">분산 시스템 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="트랜잭셔널-아웃박스와-Redis-Streams.html"><span class="dir">← 이전 글</span><strong>서비스 간 이벤트 전달</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#검증">검증</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

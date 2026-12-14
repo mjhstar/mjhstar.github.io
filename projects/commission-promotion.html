@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>딜러 수수료 프로모션 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="딜러가 거래 뒤 내는 수수료의 프로모션을 설계부터 구현까지 맡아, 정책과 거래별 적용 결과를 나누고 0원 거래도 판매완료까지 이어지게 만든 프로젝트입니다.">
+<meta property="og:title" content="딜러 수수료 프로모션 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="딜러가 거래 뒤 내는 수수료의 프로모션을 설계부터 구현까지 맡아, 정책과 거래별 적용 결과를 나누고 0원 거래도 판매완료까지 이어지게 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">내차팔기 딜러 수수료 프로모션</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">도메인 모델링</p>
+    <h1>내차팔기 딜러 수수료 프로모션<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>거래마다 적용한 혜택 기록, 수수료 0원 거래의 완료 처리, 첫 거래 혜택의 중복 적용 막기</span></h1>
+    <p class="lead">수수료 0원 거래는 입금 통보가 오지 않아 판매완료로 넘어가지 못하고, 설정을 변경하면 지난 거래의 근거가 달라질 수 있었습니다. 프로모션 백엔드를 혼자 설계&nbsp;· 구현하며 0원 거래를 바로 완료하는 경로와 거래별 적용 결과 기록을 만들어, 0원 거래도 판매완료까지 이어지고 거래마다 적용 근거가 남게 했습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2026.10&nbsp;– 2026.11</dd></div>
+      <div><dt>역할</dt><dd>혼자 개발&nbsp;— 설계서부터 구현&nbsp;· 테스트까지 프로모션 백엔드&nbsp;(기획&nbsp;· 디자인 포함&nbsp;6명)</dd></div>
+      <div><dt>기술</dt><dd>Kotlin&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· MySQL&nbsp;· <span class="nw">비관적 락</span></dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>내차팔기는 개인이 내놓은 차를 딜러가 구매하는 서비스입니다. 딜러는 거래가 매입완료(딜러가 차를 사기로 확정한 단계)&#8288;되면 플랫폼에 수수료를 가상계좌로 입금하고, 입금이 확인되면 판매완료 처리와 지출증빙(세금계산서&nbsp;· 현금영수증 같은 증빙)&#8288;이 만들어집니다.</p>
+      <p>기획팀은 이 수수료를 할인하는 프로모션 3가지를 정했습니다. 정해진 기간의 수수료 면제, 매입 이력이 없는 딜러의 첫 거래 한 건 면제, 전월 거래 대수에 따른 할인입니다. 3가지 모두 할인이지만 적용 기준과 소진 방식이 달라서, 할인율 컬럼 하나만 추가해서는 처리할 수 없었습니다. 저는 이 프로모션의 백엔드를 설계서부터 구현, 테스트까지 혼자 맡았습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>수수료가 0원인 거래는 판매완료와 지출증빙이 만들어지지 않음</h3>
+        <dl>
+          <dt>원인</dt><dd>판매완료 처리와 지출증빙은 가상계좌에 수수료가 입금됐다는 통보를 받을 때 만들어집니다. 수수료가 0원이면 입금할 금액이 없어서 이 통보가 오지 않습니다.</dd>
+          <dt>해결</dt><dd>제가 0원 거래는 가상계좌를 만들지 않고, 입금 통보 뒤에 하던 완료 처리를 매입완료 처리 안에서 바로 실행하도록 했습니다. 정책서에는 “입금 불필요” 상태를 따로 두지 않는다고 되어 있었지만, 저는 내부 상태를 하나 추가하고 딜러 앱에만 입금완료로 변환해서 보여 주는 방식을 선택했습니다. 0원 거래에는 세금계산서와 현금영수증을 발행하지 않습니다.</dd>
+          <dt>결과</dt><dd>0원 거래도 입금 대기에 멈추지 않고 판매완료와 판매완료 집계까지 넘어갑니다. 첫 단계인 기간 면제는 대상 거래가 모두 0원입니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>프로모션 설정을 변경하면 지난 거래의 수수료 근거가 달라질 수 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>할인율 같은 설정만 저장하면, 지난 거래를 조회할 때 현재 설정으로 다시 계산할 수밖에 없습니다. 그러면 거래 당시 어떤 혜택이 왜 적용됐는지 설명할 수 없습니다.</dd>
+          <dt>해결</dt><dd>제가 프로모션 정의와 거래별 적용 결과를 따로 저장하도록 설계했습니다. 매입완료 때 수수료와 혜택을 정해 거래의 기록으로 남깁니다. 한 거래에는 혜택 하나만 적용하고, 겹치면 0원 혜택을 먼저 적용합니다. 그 뒤에 감가(차 상태에 따라 깎는 금액)&#8288;나 설정이 변경되어도 다시 판정하지 않는데, 이 규칙은 제가 제안해서 기획팀이 반영했습니다.</dd>
+          <dt>결과</dt><dd>설정을 변경해도 지난 거래의 금액과 적용 근거는 달라지지 않습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>같은 딜러의 거래 2건이 동시에 확정되면 첫 거래 혜택이 두&nbsp;번 적용될 수 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>두 요청이 동시에 사용 이력을 읽으면, 둘 다 “아직 첫 거래 전”&#8288;으로 판단합니다.</dd>
+          <dt>해결</dt><dd>제가 매입완료 판정에서 대상 프로모션 행을 잠근 뒤(비관적 락) 그 딜러의 사용 건수를 확인하도록 했습니다. 두&nbsp;번째 요청은 잠금에서 대기했다가 첫 번째 요청이 남긴 적용 결과를 확인합니다. 어드민의 프로모션 수정도 같은 잠금을 사용합니다.</dd>
+          <dt>결과</dt><dd>같은 딜러 계정에서는 동시에 확정해도 첫 거래 혜택이 한&nbsp;번만 적용됩니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>기획안으로 백엔드 설계서를 작성하고, 실제 운영 데이터와 맞지 않는 곳은 질문으로 정리해 기획팀에 물어봤습니다. 첫 거래 혜택에서 같은 사람을 언제&nbsp;· 무엇으로 확인할지는 제가 제안해 반영됐고, 할인 규칙과 대상, 단계별 일정은 기획팀이 정했습니다.</li>
+        <li>어드민의 프로모션 등록&nbsp;· 미리보기와 딜러 앱의 혜택 조회 API를 구현하고, 기존 지출증빙 API와 관련 배치를 수정했습니다.</li>
+        <li>기존 수수료 계산 결과가 바뀌지 않았는지 확인하는 테스트, 거래가 끝나는 지점마다 수수료가 같은지 확인하는 테스트, 수수료 구간 경계&nbsp;· 매입완료 판정 테스트를 추가했습니다. 확인 SQL과 롤백 방법도 먼저 준비했습니다.</li>
+        <li>프로모션 작업에 앞서, 딜러사(딜러가 소속된 회사)&#8288;에 반환하는 수수료 비율을 변경해 달라는 요청을 검토했습니다. 비율이 코드가 아닌 수수료 구간 표의 값이라서, 배포 없이 데이터만 수정해서 반영했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-decisions">
+      <h2 id="p-decisions">설계 결정</h2>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;1</span> 기본 수수료는 수수료표 하나와 딜러 유형별 비율로, 기간 할인은 프로모션으로</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>기본 수수료표는 관리 화면 없이 DB에서 직접 수정해 왔습니다. 기획 화면 정의는 딜러 유형마다 수수료표를 따로 두는 구조였지만, 실제 운영 수수료표는 기본 수수료표 하나에 유형별 비율을 곱해 만들어져 있었습니다.</dd>
+          <dt class="key">선택</dt><dd>제가 기본 수수료 관리 화면과 “수수료표 하나 × 유형별 비율” 구조를 제안했고, 기획팀이 이 구조로 정한 뒤 제가 관리 API를 구현했습니다. 기간이 있는 할인은 수수료표를 수정하지 않고 프로모션으로 운영합니다.</dd>
+          <dt class="key">근거</dt><dd>수수료표가 실제로 만들어진 방식을 화면과 계산에 그대로 반영하기 위해서입니다. 이벤트성 할인까지 수수료표에 넣으면 기본 금액과 할인 금액이 한 표에 섞입니다.</dd>
+        </dl>
+      </details>
+    </section>
+
+    <section aria-labelledby="p-limits">
+      <h2 id="p-limits">한계와 남은 일</h2>
+      <ul>
+        <li>같은 사람의 다른 딜러 계정끼리 동시에 확정하는 경우는 잠금이 계정별이라 막지 못합니다. 영향이 거래 1건이라고 판단해서 감수했습니다.</li>
+      </ul>
+    </section>
+
+<!-- build:project-posts -->
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="private-document-images.html"><span class="dir">← 이전 프로젝트</span><strong>서류 이미지 비공개 전환</strong></a>
+      <a class="next" href="ai-collab-platform.html"><span class="dir">다음 프로젝트 →</span><strong>사내 AI 협업 플랫폼</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>회원 구조와 인증 개편 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="회원 테이블 하나에 섞여 있던 일반 · 딜러 정보를 공통 회원과 유형별 테이블로 나누고, 기존 웹의 가입 · 로그인을 새 백엔드의 토큰 인증으로 옮긴 프로젝트입니다.">
+<meta property="og:title" content="회원 구조와 인증 개편 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="회원 테이블 하나에 섞여 있던 일반 · 딜러 정보를 공통 회원과 유형별 테이블로 나누고, 기존 웹의 가입 · 로그인을 새 백엔드의 토큰 인증으로 옮긴 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">회원 구조와 인증 개편</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">보안</p>
+    <h1>회원 구조와 인증 개편<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>회원 테이블 분리, 기존 웹의 가입&nbsp;· 로그인과 토큰을 새 토큰 발급 서버와 새 백엔드로 이전</span></h1>
+    <p class="lead">컬럼이 80개를 넘던 회원 테이블을 공통&nbsp;· 유형별 테이블로 나누고, 기존 웹이 직접 만들던 토큰을 새 토큰 발급 서버로 이관해 기존 화면과 새 화면이 같은 로그인 상태를 사용하게 했습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2024.10&nbsp;– 2024.12</dd></div>
+      <div><dt>역할</dt><dd>혼자 개발&nbsp;— 회원 테이블 분리, 서명 키 교체, 기존 웹의 가입&nbsp;· 로그인과 토큰을 토큰 발급 서버와 새 백엔드로 전환&nbsp;(백엔드&nbsp;1명)</dd></div>
+      <div><dt>기술</dt><dd>Java&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· JWT&nbsp;· Redis&nbsp;· <span class="nw">Spring Cloud Gateway</span></dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>중고차 거래 서비스는 처음부터 있던 기존 웹 서버가 가입과 로그인을 자체 코드로 처리하고, 토큰도 직접 생성해서 자체 Redis에 저장했습니다. 2024년 말부터 <a href="v2-backend-car-selling.html">새 백엔드와 토큰 발급 서버</a>(로그인 토큰을 발급&nbsp;· 폐기하는 별도 서버)&#8288;가 생겨 화면이 하나씩 새 프론트로 이관되면서, 같은 회원이 기존 화면과 새 화면을 오가게 됐습니다.</p>
+      <p>저는 인증 전환에 앞서 회원 테이블 구조를 정리하고, 이어서 기존 웹이 토큰 발급 서버와 새 백엔드를 사용하도록 바꾸는 인증 전환까지 백엔드를 혼자 맡았습니다. 화면 작업은 프론트&nbsp;· 기획&nbsp;· QA와 함께 진행했습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-flow">
+      <h2 id="p-flow">업무 진행</h2>
+      <ul>
+        <li>회원 테이블 분리를 먼저 마치고(해결한 문제&nbsp;1), 이어서 기존 웹의 토큰을 토큰 발급 서버로 옮겼습니다(해결한 문제&nbsp;2&nbsp;· 3).</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>회원 테이블 하나에 일반 회원과 딜러 정보가 섞여 컬럼이 80개를 넘음</h3>
+        <dl>
+          <dt>원인</dt><dd>회원 유형마다 필요한 정보가 한 테이블에 모여 있어, 테이블만 보고는 유형별 정보를 파악하기 어렵고 유형을 추가하기도 어려웠습니다. 여러 서비스가 함께 사용하는 공통 인증을 준비하던 때라 회원 구조부터 정리해야 했습니다.</dd>
+          <dt>해결</dt><dd>제가 공통 회원 테이블에 모든 회원에게 공통인 정보를 두고, 일반&nbsp;· 딜러 정보는 유형별 테이블로 분리했습니다. 마이그레이션은 실제와 같은 데이터 구성에서 여러 번 반복해 데이터 변환 결과를 검증한 뒤 반영했습니다. 이때 함께 변경한 토큰 서명 키는 새 키로 먼저 검증하고 실패하면 기존 키로 다시 검증해, 토큰을 갱신할 때 새 키로 서명했습니다.</dd>
+          <dt>결과</dt><dd>서비스를 멈추지 않고 분리를 완료했고, 키를 교체하는 동안에도 로그인해 있던 사용자가 로그아웃되지 않고 갱신을 거치며 토큰이 새 키로 바뀌었습니다. 이 구조가 이후 공통 인증 작업의 바탕이 됐습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>기존 화면과 새 화면을 오가면 같은 회원의 로그인 상태가 어긋남</h3>
+        <dl>
+          <dt>원인</dt><dd>기존 웹은 토큰(JWT)&#8288;을 직접 생성하고 refresh 토큰(로그인을 이어 가는 데 사용하는 오래 유지되는 토큰)&#8288;을 자체 Redis에, 새 화면은 토큰 발급 서버에 따로 두었습니다. 토큰을 두 시스템에서 각각 관리하면 한쪽에서 로그아웃해도 다른 쪽에 세션이 남습니다.</dd>
+          <dt>해결</dt><dd>제가 기존 웹의 토큰 생성&nbsp;· 저장 코드를 삭제하고 발급부터 폐기까지 토큰 발급 서버 API로 이관해서, 기존 웹은 검증만 하도록 했습니다. 두 화면이 다른 서브도메인이라서 쿠키 범위를 기존 호스트와 상위 도메인으로 나누고, 삭제할 때는 두 범위를 모두 삭제합니다.</dd>
+          <dt>결과</dt><dd>refresh 토큰이 토큰 발급 서버의 Redis 한&nbsp;곳에만 남아, 두 화면이 같은 로그인 상태를 봅니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>탈퇴&nbsp;· 로그아웃으로 삭제한 토큰이 웹 쿠키에는 그대로 남음</h3>
+        <dl>
+          <dt>원인</dt><dd>처음에는 refresh 쿠키가 없을 때만 쿠키를 정리해서, 토큰 발급 서버에서 삭제한 토큰도 웹 쿠키에서는 남아 있었습니다.</dd>
+          <dt>해결</dt><dd>제가 refresh 쿠키가 있으면 요청마다 토큰 발급 서버에 아직 유효한지 확인하고, 유효하지 않으면 바로 로그아웃하도록 변경했습니다. 탈퇴할 때는 그 회원의 refresh 토큰을 모두 삭제합니다.</dd>
+          <dt>결과</dt><dd>서버에서 삭제한 토큰은 다음 요청에서 웹 쿠키에서도 삭제됩니다. 탈퇴&nbsp;· 로그아웃은 물론, 회원당 5개를 넘어서 가장 오래된 것부터 삭제된 토큰도 마찬가지입니다. 그 대가로 정적 파일을 제외한 모든 요청에 토큰 발급 서버 호출이 하나 추가됐습니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>기존 웹의 로그인&nbsp;· 가입&nbsp;· 아이디&nbsp;· 비밀번호 찾기&nbsp;· 마이페이지&nbsp;· 탈퇴를 새 백엔드 API 호출로 변경하고, 화면별 요청&nbsp;· 응답 명세를 작성해서 프론트엔드에 전달했습니다.</li>
+        <li>토큰 발급 서버에 회원의 고유 식별값(회원 키)&#8288;을 받아 토큰을 발급하는 API와 refresh 토큰 유효성을 확인하는 API를 추가했습니다. 소셜 로그인은 기존 웹이 콜백을 받아 회원 키로 토큰을 받습니다.</li>
+        <li>제가 API 게이트웨이(Spring Cloud Gateway)&#8288;의 토큰 검증을 같은 서명 키와 클레임 이름으로 맞췄습니다.</li>
+        <li>전환 뒤에도 예전 토큰 정리와 중복 가입 대응 같은 후속 수정을 이어서 맡았습니다.</li>
+      </ul>
+    </section>
+
+<!-- build:project-posts -->
+    <section aria-labelledby="p-posts">
+      <h2 id="p-posts">관련 글</h2>
+      <ul class="post-list">
+        <li><a href="../blog/JWT-세션-인증-설계.html"><span class="t">JWT&nbsp;· 세션 인증 설계&nbsp;— 서명키 교체, 서브도메인 쿠키, refresh token 회전 원자화</span><span class="meta">보안&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2025.01&nbsp;– 2025.04</span></a></li>
+      </ul>
+    </section>
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="v2-backend-car-selling.html"><span class="dir">← 이전 프로젝트</span><strong>신규 백엔드와 내차팔기 거래</strong></a>
+      <a class="next" href="rental-management.html"><span class="dir">다음 프로젝트 →</span><strong>임대 관리 백오피스</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

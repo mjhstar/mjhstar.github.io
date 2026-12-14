@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내비게이션 앱 제휴 중고차 서비스 · 프로젝트 · 기술 노트</title>
+<meta name="description" content="내비게이션 앱 제휴 중고차 서비스에서 광고 결제 · 광고 상품 · 조회 서버와 광고 · 주문 배치를 새로 만든 프로젝트입니다.">
+<meta property="og:title" content="내비게이션 앱 제휴 중고차 서비스 · 프로젝트 · 기술 노트">
+<meta property="og:description" content="내비게이션 앱 제휴 중고차 서비스에서 광고 결제 · 광고 상품 · 조회 서버와 광고 · 주문 배치를 새로 만든 프로젝트입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<!-- build:header root=.. current=projects -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트" aria-current="page">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<main id="main" tabindex="-1" class="container">
+<!-- build:project-head -->
+  <nav class="breadcrumb" aria-label="위치"><ol><li><a href="index.html">프로젝트</a></li><li><span aria-current="page">내비게이션 앱 제휴 중고차</span></li></ol></nav>
+
+  <header class="page-head project-body">
+    <p class="eyebrow">분산 시스템</p>
+    <h1>내비게이션 앱 제휴 중고차<span class="h-sub"><span class="visually-hidden">&nbsp;— </span>매물 광고 결제 서버를 새로 만들고, 승인 뒤 실패는 망취소로 되돌림</span></h1>
+    <p class="lead">딜러가 매물마다 광고를 사야 판매가 시작되는 제휴 중고차 서비스에서 결제&nbsp;· 광고 서버를 새로 만들고 조회 서버를 처음 구성했습니다. 결제 승인 뒤 광고 등록이나 차량 상태 변경이 실패하면 망취소(결제 인증 결과를 받은 뒤 10분 안에만 할 수 있는 취소)&#8288;로 결제를 되돌리게 했습니다.</p>
+    <dl class="facts">
+      <div><dt>회사</dt><dd>차란차&nbsp;· 도이치모터스</dd></div>
+      <div><dt>작업 기간</dt><dd>2024.02&nbsp;– 2024.05</dd></div>
+      <div><dt>역할</dt><dd>주도&nbsp;— 결제 서버 설계, 결제&nbsp;· 광고 서버의 결제&nbsp;· 광고 기능 구현, 조회 서버 초기 구성과 결제&nbsp;· 광고 목록, 만료 광고&nbsp;· 미완료 주문 정리 배치, 웹 일부</dd></div>
+      <div><dt>기술</dt><dd>Kotlin&nbsp;· Java&nbsp;· <span class="nw">Spring Boot</span>&nbsp;· JPA&nbsp;· MyBatis&nbsp;· Redis&nbsp;· <span class="nw">Spring Batch</span></dd></div>
+    </dl>
+  </header>
+<!-- /build -->
+
+  <div class="project-body">
+    <section aria-labelledby="p-context">
+      <h2 id="p-context">상황</h2>
+      <p>내비게이션 앱 안에 차란차 중고차 서비스를 내부 웹뷰로 넣은 제휴 프로젝트입니다. 딜러가 차량을 올리면 내비게이션 앱 사용자가 앱 안에서 매물을 봅니다. 딜러는 매물마다 광고 상품을 구매해야 하고, 결제가 끝나야 매물이 판매 상태가 됩니다.</p>
+      <p>저는 결제 서버 구조를 먼저 설계하고, 이 광고 결제를 맡는 결제 서버와 광고 서버를 Kotlin으로 새로 만들었습니다. 관리 화면용 조회 서버도 Java로 처음 구성했습니다.</p>
+    </section>
+
+    <section aria-labelledby="p-flow">
+      <h2 id="p-flow">업무 진행</h2>
+      <ul>
+        <li>개발 전에 결제 모듈 설계 문서를 먼저 작성했습니다(설계 결정&nbsp;1).</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-solved">
+      <h2 id="p-solved">해결한 문제</h2>
+      <article class="solved">
+        <h3>결제는 승인됐는데 광고 등록이나 차량 상태 변경이 실패하면 데이터가 어긋남</h3>
+        <dl>
+          <dt>원인</dt><dd>결제 대행사(PG)&#8288;가 승인한 뒤 광고 등록, 차량 상태 변경, 결제 저장이 차례로 일어납니다. 3곳이 서로 다른 서버라서 한 트랜잭션으로 묶을 수 없었습니다. 중간에 실패하면 돈은 빠져나갔는데 매물은 판매 상태가 아닐 수 있었습니다.</dd>
+          <dt>해결</dt><dd>제가 승인 뒤 단계가 하나라도 실패하면 PG사에 망취소를 먼저 요청하도록 했습니다. 망취소는 결제 인증 결과를 받은 뒤 10분 안에만 가능한, 거래를 없던 것으로 돌리는 취소이고, 이 제약은 설계 단계에서 미리 반영했습니다. 망취소가 성공하면 결제&nbsp;· 주문을 실패로 기록하고 광고를 회수한 뒤 차량을 판매 중지로 변경하고, 광고 서버에는 이때 호출할 회수 API를 추가했습니다.</dd>
+          <dt>결과</dt><dd>망취소가 성공하면 결제만 승인되고 광고는 등록되지 않은 상태가 남지 않습니다. 망취소까지 실패한 건은 결제가 승인된 채로 남아서, Slack으로 알림을 보내고 어드민에서 확인한 뒤 직접 취소할 수 있게 했습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>같은 매물에 결제가 겹치거나 처리된 주문이 다시 승인될 수 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>주문 생성부터 승인 요청까지 요청이 따로 들어와, 같은 매물에 결제가 겹치거나 처리된 주문이 다시 승인될 수 있었습니다.</dd>
+          <dt>해결</dt><dd>제가 주문 ID를 만들 때 이미 광고가 붙은 매물이면 오류로 응답하고, 매물 번호를 결제 진행 키로 Redis에 30분 두도록 했습니다. 승인 요청 때 광고 등록 여부를 다시 확인하고, 결제 진행 키가 없으면 이미 처리된 주문으로 보고 승인을 요청하지 않습니다. 결과 콜백에서는 승인 요청 주소가 PG가 함께 보낸 데이터센터 이름으로 시작하는지 확인합니다.</dd>
+          <dt>결과</dt><dd>결제 진행 키 확인은 원자적이라, 같은 주문의 두 요청이 함께 통과하지 않습니다.</dd>
+        </dl>
+      </article>
+      <article class="solved">
+        <h3>관리 화면의 결제&nbsp;· 광고 목록이 DB 스키마 3개에 걸쳐 있음</h3>
+        <dl>
+          <dt>원인</dt><dd>결제와 광고는 각자 스키마가 있고, 차량 정보는 기존 중고차 서비스 스키마에 있습니다. 목록 한 줄을 보여 주려면 이 스키마 3개를 함께 조회해야 했습니다.</dd>
+          <dt>해결</dt><dd>결제&nbsp;· 광고 서버(Kotlin + JPA)&#8288;는 쓰기와 업무 규칙을 맡고, 여러 스키마를 묶어 읽는 목록&nbsp;· 상세&nbsp;· 엑셀은 조회 서버(Java + MyBatis)&#8288;가 맡습니다. 저는 이 조회 서버를 처음 구성하고, DB 연결 하나로 스키마 3개를 함께 조회하는 설정과 결제&nbsp;· 광고 목록을 구현했습니다.</dd>
+          <dt>결과</dt><dd>결제 서버도 목록과 차량 요약이 필요하면 조회 서버를 호출해, 쓰기 서버에서는 스키마 3개를 묶어 조회하는 쿼리가 없어졌습니다.</dd>
+        </dl>
+      </article>
+    </section>
+
+    <section aria-labelledby="p-did">
+      <h2 id="p-did">그 밖에 한 일</h2>
+      <ul>
+        <li>결제 서버: 주문 생성부터 PG 결제 창, 승인까지의 결제 과정, 결제 내역과 전체&nbsp;· 부분 환불, 결제&nbsp;· 환불 알림 메시지</li>
+        <li>광고 서버: 단일 상품과 여러 광고를 묶은 결합 상품, 매물별 광고와 이력, 관리자 광고 변경&nbsp;· 취소</li>
+        <li>배치(Spring Batch): 만료된 광고 정리(실패한 매물은 모아 알림)&#8288;와, 결제 창까지 갔다가 끝나지 않은 주문 삭제</li>
+        <li>웹: 제휴 앱 사용자만 들어오게 하는 접근 제한 필터, 최근 본 매물</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-decisions">
+      <h2 id="p-decisions">설계 결정</h2>
+      <details class="record decision">
+        <summary><span class="rec-label">결정&nbsp;1</span> 화면이 PG를 직접 호출하지 않고 결제 서버를 거치게 함</summary>
+        <dl>
+          <dt>상황과 제약</dt><dd>기존 서비스와 제휴 서비스가 사용하는 PG사가 달라서, 추후 PG가 여러 곳으로 늘어날 것으로 판단했습니다.</dd>
+          <dt class="key">선택</dt><dd>제가 결제 모듈을 설계하면서 화면&nbsp;→ 결제 서버&nbsp;→ PG 순서로 호출하게 정했습니다. 결제 서버는 PG 이름으로 결제 서비스를 선택하고, 주문&nbsp;· 결제 창&nbsp;· 환불이 공통 인터페이스를 거칩니다.</dd>
+          <dt class="key">근거</dt><dd>화면이 PG에 덜 의존하고, 결제 관리를 결제 서버 한&nbsp;곳에 모으기 위해서였습니다. 실제로 연동한 PG는 한&nbsp;곳입니다.</dd>
+        </dl>
+      </details>
+    </section>
+
+    <section aria-labelledby="p-learned">
+      <h2 id="p-learned">배운 점</h2>
+      <ul>
+        <li>서버 여러 곳을 거치는 결제에서는 되돌리기마저 실패했을 때 누가 어떻게 알게 되는지를 먼저 정해야 했습니다.</li>
+      </ul>
+    </section>
+
+    <section aria-labelledby="p-limits">
+      <h2 id="p-limits">한계와 남은 일</h2>
+      <ul>
+        <li>같은 테이블을 결제&nbsp;· 광고 서버(JPA)&#8288;와 조회 서버(MyBatis)&#8288;가 따로 다뤄서, enum 저장 방식이나 컬럼 이름을 변경할 때 조회 서버 쿼리도 함께 수정해야 했습니다.</li>
+      </ul>
+    </section>
+
+<!-- build:project-posts -->
+<!-- /build -->
+
+<!-- build:project-pager -->
+    <nav class="post-pager" aria-label="목록의 이전 프로젝트 · 다음 프로젝트">
+      <a class="prev" href="dealer-complex-ops.html"><span class="dir">← 이전 프로젝트</span><strong>매매단지 운영 시스템</strong></a>
+      <a class="next" href="apartment-iot-platform.html"><span class="dir">다음 프로젝트 →</span><strong>아파트 IoT 플랫폼</strong></a>
+    </nav>
+    <div class="post-nav"><a href="index.html">← 프로젝트 목록</a></div>
+<!-- /build -->
+  </div>
+</main>
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">© 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

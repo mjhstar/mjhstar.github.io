@@ -1,0 +1,484 @@
+{
+  "title": "백엔드 기술 노트 2025–2026",
+  "categories": [
+    "AI 엔지니어링",
+    "분산 시스템",
+    "아키텍처",
+    "데이터베이스 · 동시성",
+    "캐시 · 성능",
+    "인프라 · 운영",
+    "보안",
+    "배치 · 대용량 처리",
+    "도메인 모델링",
+    "네트워크 · IoT"
+  ],
+  "posts": [
+    {
+      "file": "경매-동시성-비관적-락.html",
+      "title": "경매 입찰 동시성 제어 — 비관적 락과 락 후 상태 재확인",
+      "summary": "마감 직전에 몰리는 경매 입찰과 세 주체가 동시에 시도하는 마감 처리를 비관적 락, NOWAIT, 락 후 상태 재확인, 원자적 UPDATE로 정리하고 실제 MySQL 동시성 테스트로 검증했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.08 – 2026.09",
+      "tags": [
+        "비관적 락",
+        "SELECT … FOR UPDATE",
+        "NOWAIT",
+        "낙관적 락",
+        "MySQL",
+        "JPA"
+      ]
+    },
+    {
+      "file": "스프링-트랜잭션-경계와-전파.html",
+      "title": "Spring 트랜잭션 경계와 전파 — self-invocation, REQUIRES_NEW, 커밋 후 처리 버그 정리",
+      "summary": "self-invocation, rollback-only, REQUIRES_NEW, 커밋 후 부수 효과, 외부 호출 중 커넥션 점유, Spring Batch 트랜잭션 동기화에서 실제로 겪은 트랜잭션 경계 버그와 해결 방법을 정리했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.01 – 2026.09",
+      "tags": [
+        "Spring",
+        "@Transactional",
+        "REQUIRES_NEW",
+        "rollback-only",
+        "TransactionSynchronization",
+        "Spring Batch"
+      ]
+    },
+    {
+      "file": "InnoDB-갭-락-데드락.html",
+      "title": "없는 행을 잠그면 생기는 MySQL 데드락 — 동시 첫 요청 25건 중 20건이 실패하던 문제를 고친 과정",
+      "summary": "없는 행을 FOR UPDATE로 잠그거나 빈 범위를 DELETE할 때 InnoDB가 잡는 gap lock 때문에 생긴 데드락을, 행을 먼저 만든 뒤 잠그기 · 회원 잠금 행과 READ COMMITTED · 사라진 행만 지우기로 고친 과정을 정리했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.08 – 2026.11",
+      "tags": [
+        "MySQL",
+        "InnoDB",
+        "gap lock",
+        "next-key lock",
+        "데드락",
+        "격리 수준",
+        "생성 컬럼"
+      ]
+    },
+    {
+      "file": "멱등성-설계.html",
+      "title": "멱등성 설계 — 보상 지급·상품권 발송·외부 API에서 중복 요청을 한 번만 처리하기",
+      "summary": "보상 지급 멱등 키, 재시도하지 않는 상품권 발송과 결과 조회 확정, 제휴사 API upsert, 본인인증 동시 요청 응답에서 같은 요청을 한 번만 처리하도록 설계한 방법을 정리했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.05 – 2026.12",
+      "tags": [
+        "Idempotency",
+        "Idempotency Key",
+        "원장 설계",
+        "외부 API 연동",
+        "상태 머신",
+        "Kotlin"
+      ]
+    },
+    {
+      "file": "Redis-캐시-전략.html",
+      "title": "Redis 캐시에서 값을 읽지 못하던 문제 해결 — 역직렬화 실패 2건과 목록 쿼리를 함께 고쳐 리스트 반복 조회를 1.9초에서 0.1초로 줄임",
+      "summary": "Redis cache-aside 캐시가 직렬화 왕복 불일치 2건 때문에 값을 읽지 못하던 문제와 목록 쿼리를 함께 수정해 운영 데이터 사본에서 리스트 캐시 반복 조회를 1.9초에서 0.1초로 줄이고, 남아 있던 세부 모델 단건 조회를 벌크 조회로 바꾼 기록입니다.",
+      "category": "캐시 · 성능",
+      "period": "2026.02 – 2026.12",
+      "tags": [
+        "Redis",
+        "Cache-aside",
+        "Spring Cache",
+        "Jackson",
+        "Negative Caching",
+        "N+1"
+      ]
+    },
+    {
+      "file": "트랜잭셔널-아웃박스와-Redis-Streams.html",
+      "title": "서비스 간 이벤트 전달 — Transactional Outbox, Redis Streams, Inbox/DLQ 설계와 운영 중 문제 해결",
+      "summary": "서비스를 나눈 뒤 Transactional Outbox와 Redis Streams로 서비스 간 이벤트를 전달하다가, 재통합 뒤 없애기까지의 판단과 함께 롤백되는 재시도 카운트, trim 없는 스트림의 OOM, 이벤트 순서 역전 문제를 해결한 기록입니다.",
+      "category": "분산 시스템",
+      "period": "2026.01 – 2026.04",
+      "tags": [
+        "Transactional Outbox",
+        "Redis Streams",
+        "Inbox Pattern",
+        "DLQ",
+        "Idempotency",
+        "Spring Transaction"
+      ]
+    },
+    {
+      "file": "외부-API-연동-회복탄력성.html",
+      "title": "외부·내부 API 연동 장애 대응 — 타임아웃 순서, 서킷 브레이커·벌크헤드, 오류 분류, 세션 검증 fail-open",
+      "summary": "서비스 분리 뒤 외부·내부 API 호출에서 타임아웃 순서를 맞추고, 서킷 브레이커와 동시성 제한을 직접 구현하고, 오류를 일시·영구·미완료로 나누고, 회원 서비스 장애 때의 세션 검증 규칙을 정한 과정을 정리했습니다.",
+      "category": "분산 시스템",
+      "period": "2026.05 – 2026.11",
+      "tags": [
+        "Timeout",
+        "Circuit Breaker",
+        "Bulkhead",
+        "Error Classification",
+        "Fail-open",
+        "Graceful Degradation"
+      ]
+    },
+    {
+      "file": "HTTP-클라이언트-커넥션-수명-교체.html",
+      "title": "HTTP 클라이언트 주기적 교체 — 로드밸런서가 1시간 된 커넥션을 끊기 전에 JDK HttpClient를 새로 만드는 장치",
+      "summary": "로드밸런서가 사용 중인 HTTP/2 커넥션을 1시간에 끊어 생기던 응답 중 EOF를, JDK HttpClient를 수명보다 먼저 교체하고 기동 시 설정값 관계를 검사하는 방식으로 막도록 만들고, 실패를 503과 500으로 나눈 기록입니다.",
+      "category": "분산 시스템",
+      "period": "2026.11 – 2026.12",
+      "tags": [
+        "JDK HttpClient",
+        "HTTP/2",
+        "AWS ALB",
+        "Connection Lifetime",
+        "Spring RestClient",
+        "Apache HttpClient 5",
+        "Virtual Threads",
+        "ReentrantLock",
+        "Error Classification"
+      ]
+    },
+    {
+      "file": "모놀리스에서-MSA-그리고-모듈러-모놀리스.html",
+      "title": "레거시 모놀리스 분리와 재통합 — XA 제거, 서비스 분리, 모듈러 모놀리스 전환",
+      "summary": "새 백엔드를 구축할 때 레거시 DB와 XA로 묶었던 구조를 데이터 소유권 기준의 서비스와 Outbox + Redis Streams 이벤트로 나눴다가, 서비스마다 반복되는 코드와 운영 부담이 팀 인원과 트래픽에 비해 커져 모듈러 모놀리스로 다시 합친 과정과 근거를 정리했습니다.",
+      "category": "아키텍처",
+      "period": "2026.01 – 2026.09",
+      "tags": [
+        "Strangler Fig",
+        "XA / 2PC",
+        "Modular Monolith",
+        "CQRS-lite",
+        "Fitness Function",
+        "Gradle Convention Plugin",
+        "Redis Streams"
+      ],
+      "featured": 3,
+      "featured_reason": "서비스를 나누었다가 다시 합친 판단 과정과 그 근거"
+    },
+    {
+      "file": "대량-데이터-이관과-스키마-동기화.html",
+      "title": "대량 데이터 이관과 스키마 동기화 — 재실행 가능한 JDBC 배치 이관과 전제조건 확인 SQL",
+      "summary": "기존 DB를 서비스별 스키마로 이관하면서 만든 재실행 가능한 일괄 이관 도구, SUCCESS_NO_INFO(-2) 때문에 성공 건수가 0으로 집계된 버그, 마이그레이션 도구 없이 작성한 전제조건 확인 동기화 SQL, 결정적 비식별화를 정리했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.02 – 2026.05",
+      "tags": [
+        "Data Migration",
+        "JDBC Batch",
+        "INSERT IGNORE",
+        "rewriteBatchedStatements",
+        "Idempotency",
+        "Schema Drift",
+        "De-identification"
+      ]
+    },
+    {
+      "file": "JWT-세션-인증-설계.html",
+      "title": "JWT · 세션 인증 설계 — 서명키 교체, 서브도메인 쿠키, refresh token 회전 원자화",
+      "summary": "레거시를 새 인증 서버로 이관하면서 서명키 교체와 서브도메인 쿠키 공유를 처리했고, 이후 refresh token 회전과 1회용 인증의 경쟁 조건을 Redis Lua 스크립트로 원자화했습니다.",
+      "category": "보안",
+      "period": "2025.01 – 2025.04",
+      "tags": [
+        "JWT",
+        "Refresh Token Rotation",
+        "Redis Lua",
+        "Cookie",
+        "PKCE",
+        "Spring Security"
+      ]
+    },
+    {
+      "file": "개인정보-생명주기-설계.html",
+      "title": "개인정보 원장 서비스 설계 — HMAC 결정적 해시, 서비스별 응답 키, 탈퇴 3단계 생명주기",
+      "summary": "본인인증 결과를 원장 서비스 한 곳에 모으고 HMAC 가명 식별자, 서비스별 AES-GCM 응답 키, 멱등 resolve와 보상 API, 탈퇴 후 유예 · 보관 · 파기 단계를 정책에 맞게 구현했습니다.",
+      "category": "보안",
+      "period": "2026.03 – 2026.09",
+      "tags": [
+        "PII",
+        "HMAC",
+        "AES-GCM",
+        "Idempotency",
+        "Saga 보상",
+        "Data Retention"
+      ]
+    },
+    {
+      "file": "S3-직접-업로드-파이프라인.html",
+      "title": "S3 직접 업로드 파이프라인 — 체크섬 · 매직 넘버 검증, temp → final 복사, 롤백 시 정리",
+      "summary": "서버 경유 multipart를 presigned PUT 직접 업로드로 전환하고, 업로드 후 체크섬과 매직 넘버로 검증하고, temp에서 final로 복사하며 DB 롤백 때 복사본을 지우고, 공개로 열리던 서류 이미지는 이미지마다 서명하는 CloudFront signed URL과 3단계 배포로 비공개 전환했습니다.",
+      "category": "인프라 · 운영",
+      "period": "2025.09 – 2026.11",
+      "tags": [
+        "AWS S3",
+        "Presigned URL",
+        "Checksum",
+        "CloudFront Signed URL",
+        "S3 Object Ownership",
+        "AWS SDK v2",
+        "Spring"
+      ]
+    },
+    {
+      "file": "n8n-에러-모니터링.html",
+      "title": "n8n 예외 알림 — 예상된 예외 필터링, 소스 위치 표시, AI 원인 분석과 수정 PR, 분산 추적 도입",
+      "summary": "APM이 없던 서비스에 n8n 웹훅으로 예외 알림을 붙여 예상된 예외는 거르고 소스 파일과 줄 번호를 표시했고, 로그 파일에만 남아 있던 버그 6건을 수정했습니다. 이어서 예외가 난 줄의 소스를 AI에 보내 원인을 분석하고 수정안은 PR로만 남겼으며, 새 플랫폼에는 분산 추적을 도입했습니다.",
+      "category": "인프라 · 운영",
+      "period": "2025.12 – 2026.01",
+      "tags": [
+        "n8n",
+        "Spring MVC",
+        "HandlerExceptionResolver",
+        "Micrometer Tracing",
+        "Alerting",
+        "GitHub REST API",
+        "Redis",
+        "LLM"
+      ],
+      "featured": 1,
+      "featured_reason": "모니터링 도구가 없던 서비스에 예외 알림을 붙이고, 로그에만 남아 있던 버그 6건을 찾아 수정한 운영 사례"
+    },
+    {
+      "file": "n8n-예외-AI-분석-워크플로.html",
+      "title": "n8n 예외 분석 워크플로 — 소스 코드를 함께 보낸 AI 원인 분석, 수정 PR, 중복 알림 제거",
+      "summary": "예외 알림을 받는 n8n 워크플로에서 예외가 난 줄의 소스를 읽어 AI에 원인을 묻고, 수정안은 PR로만 남기고 병합은 팀 코드 리뷰를 거치게 했고, 중복 알림은 코드 위치 키로 걸렀습니다.",
+      "category": "AI 엔지니어링",
+      "period": "2025.12",
+      "tags": [
+        "n8n",
+        "GitHub REST API",
+        "Redis",
+        "LLM",
+        "Slack"
+      ],
+      "productivity": true
+    },
+    {
+      "file": "MCP-서버-직접-구현.html",
+      "title": "Spring Boot 안에 MCP 서버 직접 구현 — stateless JSON-RPC, 키별 도구 목록, OAuth 인가 서버",
+      "summary": "SDK 없이 Spring Boot 안에 JSON-RPC 메서드 다섯 개로 stateless MCP 서버를 구현하고, API 키별 도구 목록, HMAC+pepper 키 저장, OAuth 인가 서버, AES-GCM 외부 토큰 암호화를 붙인 과정과 적대적 테스트로 찾은 Slack DM 가드 우회 경로 네 개를 정리했습니다.",
+      "category": "AI 엔지니어링",
+      "period": "2026.09 – 2026.11",
+      "tags": [
+        "MCP",
+        "JSON-RPC 2.0",
+        "Kotlin",
+        "Spring Boot",
+        "OAuth 2.1",
+        "PKCE",
+        "AES-GCM",
+        "AI 에이전트"
+      ]
+    },
+    {
+      "file": "AI-쓰기-작업-사람-승인-설계.html",
+      "title": "AI가 데이터를 만들거나 고치는 작업의 사람 승인 설계 — 제안과 실행 분리, 단일 실행 경로, 대화 승인 제한",
+      "summary": "로컬 AI가 데이터를 만들거나 고치는 작업을 변경 요청(제안)과 사람 확인 후 실행으로 나누고, 웹 확인과 대화 승인을 하나의 단일 실행 함수에 모아 행 락·조건부 갱신·revision으로 한 번만 실행되게 한 설계와 MySQL 기반 호출 한도, gap lock 데드락 해결을 정리했습니다.",
+      "category": "AI 엔지니어링",
+      "period": "2026.09 – 2026.11",
+      "tags": [
+        "Human-in-the-loop",
+        "AI 에이전트 안전",
+        "프롬프트 인젝션",
+        "MCP",
+        "상태 머신",
+        "SELECT … FOR UPDATE",
+        "낙관적 락",
+        "Rate Limit"
+      ]
+    },
+    {
+      "file": "권한을-지키는-사내-검색-RAG.html",
+      "title": "사용자 권한을 확인하는 사내 검색(RAG) — 응답 직전 권한 재확인과 CPU 기반 임베딩을 사용한 하이브리드 검색",
+      "summary": "서버 JVM 안의 KURE-v1 int8 임베딩과 MySQL 전문 검색을 RRF로 합치고 응답 직전에 사용자 본인 토큰으로 권한을 다시 확인하는 사내 검색을 만들면서, 합성 평가 세트에서 유출 0건을 양성 대조로 확인한 방법과 int8 배치 비결정성·종료 시 SIGSEGV 문제를 정리했습니다.",
+      "category": "AI 엔지니어링",
+      "period": "2026.10 – 2026.11",
+      "tags": [
+        "RAG",
+        "임베딩",
+        "ONNX Runtime",
+        "하이브리드 검색",
+        "RRF",
+        "권한 확인 검색",
+        "Transactional Outbox",
+        "양자화",
+        "검색 평가"
+      ]
+    },
+    {
+      "file": "AI-코딩-에이전트-병렬-운용.html",
+      "title": "AI 코딩 에이전트 병렬 운용 — 역할 분리와 지시 파일 루프로 세션 여러 개를 운용한 방법과 장단점",
+      "summary": "Claude Code·Codex 세션 여러 개를 역할별로 나눠 운용한 방법(커밋은 한 세션만, 지시 · 보고 파일 루프, worktree 배치, herdr 세션 제어, 훅과 검증)과 운용하며 겪은 장점 · 단점을 정리했습니다.",
+      "category": "AI 엔지니어링",
+      "period": "2026.07 – 2026.12",
+      "tags": [
+        "Claude Code",
+        "Codex",
+        "git worktree",
+        "herdr",
+        "Hooks",
+        "Fitness Function",
+        "Positive Control"
+      ],
+      "productivity": true
+    },
+    {
+      "file": "LLM-운영-파이프라인과-평가.html",
+      "title": "LLM 차량 사진 검수 파이프라인 — 정책 변경 검증과 예외 정보 노출 수정",
+      "summary": "Claude로 차량 사진을 검수하는 파이프라인을 설계하고, 정책 변경 검증, 정책 조정에 쓰지 않은 자료로 하는 배포 전 평가(홀드아웃), S3 조건부 쓰기를 추가했습니다. 예외 체인에 요청 데이터가 남는 버그와 이미지 처리 시제품의 HEIC 메모리 문제도 수정했습니다.",
+      "category": "AI 엔지니어링",
+      "period": "2026.10 – 2026.11",
+      "tags": [
+        "Claude API",
+        "Structured Output",
+        "Prompt Caching",
+        "LLM Evals",
+        "S3 Conditional Write",
+        "Python",
+        "libvips"
+      ]
+    },
+    {
+      "file": "다중-인스턴스-알림-한-번만-보내기.html",
+      "title": "다중 인스턴스에서 운영 알림 한 번만 보내기 — upsert 대입 순서와 분산 락 행 재사용",
+      "summary": "배치 서버가 여러 대이고 재기동·수동 재실행이 섞여도 같은 사건을 한 번만 알리도록, upsert 대입 순서와 행 잠금으로 첫 발생을 판정하고 ShedLock 행을 하루 표시로 재사용했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.12",
+      "tags": [
+        "MySQL",
+        "INSERT … ON DUPLICATE KEY UPDATE",
+        "행 잠금",
+        "ShedLock",
+        "REQUIRES_NEW",
+        "Spring Batch",
+        "Kotlin"
+      ]
+    },
+    {
+      "file": "미니게임-보상-한-번만-지급.html",
+      "title": "미니게임 보상 지급 설계 — 서버 발급 게임과 잠금 행으로 재전송 · 동시 요청에도 한 번만 지급",
+      "summary": "서버가 게임을 발급하고 결과를 다시 계산해, 재전송 · 동시 제출 · 두 기기에서도 응모권이 한 번만 지급되게 만든 잠금 행 · 트랜잭션 분리 · 행 추가형 정책 설계와 테스트 판정력 보강을 정리했습니다.",
+      "category": "데이터베이스 · 동시성",
+      "period": "2026.12",
+      "tags": [
+        "InnoDB",
+        "SELECT … FOR UPDATE",
+        "Idempotency",
+        "Spring Transaction",
+        "Kotlin",
+        "테스트 판정력"
+      ]
+    },
+    {
+      "file": "AI와-일하는-방식.html",
+      "title": "AI 코딩 에이전트를 사용한 개발 방식 — 지시서·보고서 루프, 독립 검증, 사람이 맡는 결정, worktree · 훅으로 세션 분리, 토큰 절약",
+      "summary": "AI 코딩 에이전트 세션에 일을 지시서와 보고서로 주고받고, 맥락은 문서에, 검증은 다른 세션에 맡기고, 범위와 정책은 직접 정한 방식을 정리했습니다. 맥 한 대에서 세션을 함께 돌리려고 git worktree · herdr로 작업 트리와 세션을 나누고 훅과 테스트로 규칙을 지킨 방법, 토큰 비용을 덜 쓰려고 정한 규칙도 측정값과 함께 다룹니다.",
+      "category": "AI 엔지니어링",
+      "period": "2026.07 – 2026.12",
+      "tags": [
+        "Claude Code",
+        "Codex",
+        "git worktree",
+        "herdr",
+        "Hooks",
+        "Human-in-the-loop",
+        "Context Management",
+        "Token Optimization",
+        "Independent Verification",
+        "Positive Control"
+      ],
+      "productivity": true,
+      "featured": 2,
+      "featured_reason": "AI 코딩 에이전트에 일을 나누고, 결과는 다른 세션에서 검증하며, 범위와 정책은 직접 정한 개발 방식"
+    },
+    {
+      "file": "클라우드-온프레미스-메시징-장애-격리.html",
+      "title": "클라우드 · 단지 서버 통신 구조 개선 — 쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리",
+      "summary": "아파트 IoT 플랫폼에서 클라우드와 단지 온프레미스 서버 사이의 쓰기 요청을 ActiveMQ 메시징으로 모으고, 단지 ID별 큐와 Apache Camel 브리지로 한 단지의 장애가 다른 단지로 번지지 않게 바꾼 과정입니다.",
+      "category": "분산 시스템",
+      "period": "2021.11 – 2022.05",
+      "tags": [
+        "ActiveMQ",
+        "Apache Camel",
+        "Virtual Topic",
+        "Dead Letter Channel",
+        "장애 격리",
+        "Kotlin",
+        "Spring Boot"
+      ]
+    },
+    {
+      "file": "BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html",
+      "title": "BLE 스마트 출입 — Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기",
+      "summary": "아파트 현관 BLE 출입과 함께 엘리베이터를 로비로 호출하는 백엔드를 Netty로 만들었습니다. 단지별 방화벽 주소 관리, 명령 하나에 연결 하나, 제조사별 응답 판정과 타임아웃, 재시도 정책을 정리했습니다.",
+      "category": "네트워크 · IoT",
+      "period": "2021.03 – 2021.04",
+      "tags": [
+        "Netty",
+        "TCP",
+        "Kotlin",
+        "Spring Boot",
+        "IdleStateHandler",
+        "SO_LINGER",
+        "IoT"
+      ]
+    },
+    {
+      "file": "문서-없는-엘리베이터-제어-프로토콜-해석.html",
+      "title": "문서 없는 엘리베이터 제어 프로토콜 해석 — 패킷 캡처로 필드를 찾고 제조사별 인터페이스로 만들기",
+      "summary": "명령 형식 문서가 없는 엘리베이터 서버와 연동하려고, 방재실 엘리베이터 서버로 가는 명령을 Wireshark로 캡처해 호기 · 층 · 방향 필드를 찾아내고 제조사 유형별 명령 생성 인터페이스로 만든 과정입니다.",
+      "category": "네트워크 · IoT",
+      "period": "2021.03 – 2021.04",
+      "tags": [
+        "Wireshark",
+        "TCP",
+        "바이너리 프로토콜",
+        "엔디안",
+        "Netty",
+        "Kotlin",
+        "IoT"
+      ]
+    },
+    {
+      "file": "제조사별-장비-연동-인터페이스와-팩토리.html",
+      "title": "제조사마다 다른 장비 연동 — 인터페이스와 팩토리로 나누기",
+      "summary": "골프 연습장 타석기를 앱 예약으로 넓히면서 제조사마다 다른 제어 방식을 장비 제어 인터페이스와 팩토리로 나누고, 예약 시간에 맞춰 배치가 타석기를 켜고 끄게 만든 기록입니다.",
+      "category": "아키텍처",
+      "period": "2021.08 – 2021.11",
+      "tags": [
+        "Kotlin",
+        "Spring Boot",
+        "팩토리 패턴",
+        "장비 연동",
+        "@Scheduled",
+        "ActiveMQ"
+      ]
+    },
+    {
+      "file": "Map-기반-연동-API를-타입-있는-REST-API로.html",
+      "title": "Map 기반 연동 API를 타입을 명시한 REST API로 — 요청 · 응답 객체, 검증, 하위 호환",
+      "summary": "결제 연동 API가 Map으로 주고받던 구조의 문제와, 요청 · 응답 객체와 검증으로 정리하면서 기존 앱 · 제휴사 호출을 깨지 않으려고 지킨 규칙을 정리합니다.",
+      "category": "아키텍처",
+      "period": "2023.03 – 2023.07",
+      "tags": [
+        "Spring Boot",
+        "Bean Validation",
+        "REST API",
+        "레거시 리팩토링",
+        "하위 호환"
+      ]
+    },
+    {
+      "file": "여러-에이전트-세션의-Gradle-실행-큐.html",
+      "title": "여러 에이전트 세션이 함께 쓰는 PC의 Gradle 실행 큐 — 메모리 여유만큼 동시 실행, 앱 실행은 바로",
+      "summary": "AI 코딩 에이전트 세션 40여 개가 함께 사용하는 개발 PC에서 테스트 · 빌드용 Gradle 을 표 파일과 파일 잠금으로 만든 FIFO 큐로 세우고, 메모리 여유가 있을 때만 동시에 실행하며, 큐를 거치지 않은 실행은 훅으로 막았습니다.",
+      "category": "인프라 · 운영",
+      "period": "2026.12 – 2026.12",
+      "tags": [
+        "Gradle",
+        "파일 잠금",
+        "FIFO 큐",
+        "Claude Code 훅",
+        "메모리"
+      ]
+    }
+  ]
+}

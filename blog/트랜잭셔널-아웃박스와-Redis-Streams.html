@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outbox와 Redis Streams · 기술 노트</title>
+<meta name="description" content="서비스 분리 후 이벤트 전파를 위해 Transactional Outbox, Redis Streams, Inbox/DLQ를 직접 설계·구현하고, 재시도 카운트 트랜잭션 버그·스트림 OOM·이벤트 순서 역전을 해결한 기록입니다.">
+<meta property="og:title" content="Outbox와 Redis Streams">
+<meta property="og:description" content="서비스 분리 후 이벤트 전파를 위해 Transactional Outbox, Redis Streams, Inbox/DLQ를 직접 설계·구현하고, 재시도 카운트 트랜잭션 버그·스트림 OOM·이벤트 순서 역전을 해결한 기록입니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li class="is-open"><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a><ul>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체</a></li>
+      <li><a href="외부-API-연동-회복탄력성.html">외부&#8288;·<wbr>내부 API 연동 장애 대응</a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html" aria-current="page">서비스 간 이벤트 전달</a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html">클라우드&nbsp;· 단지 서버 통신 구조 개선</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=distributed">분산 시스템</a><span class="period"><span class="k">작업 기간</span> 2026.01&nbsp;– 2026.04</span><span class="ctx">중고차 거래 플랫폼</span></p>
+  <h1>서비스 간 이벤트 전달</h1>
+  <p class="post-sub">Transactional Outbox, Redis Streams, Inbox/DLQ 설계와 운영 중 문제 해결</p>
+  <ul class="tags"><li>Transactional Outbox</li><li>Redis Streams</li><li>Inbox Pattern</li><li>DLQ</li><li>Idempotency</li><li>Spring Transaction</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 왜 메시징이 필요했나</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">모놀리스를 여러 서비스로 나누면서, "회원이 탈퇴했다" 같은 사실을 다른 서비스에 전달하는 메시징 구조를 설계하고 운영했습니다. 이때 겪은 문제와 해결 과정을 정리했습니다. Transactional Outbox로 발행하고, Redis Streams로 전달하고, Inbox 테이블로 중복 없이 처리하는 구조를 설계해 여러 서비스에 이식했습니다. 운영 중에 겪은 문제는 아래 4가지입니다.</p>
+  <ul>
+    <li>롤백과 함께 사라진 재시도 카운트</li>
+    <li>처리 완료(ACK)&#8288;를 보내도 삭제되지 않는 스트림 때문에 생긴 메모리 부족</li>
+    <li>순서가 뒤집힌 이벤트</li>
+    <li>자동 생성된 생성자에서 빠진 주입 대상 지정(<code>@Qualifier</code>)</li>
+  </ul>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li class="is-open"><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a><ul>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html">HTTP 클라이언트 주기적 교체</a></li>
+      <li><a href="외부-API-연동-회복탄력성.html">외부&#8288;·<wbr>내부 API 연동 장애 대응</a></li>
+      <li><a href="트랜잭셔널-아웃박스와-Redis-Streams.html" aria-current="page">서비스 간 이벤트 전달</a></li>
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html">클라우드&nbsp;· 단지 서버 통신 구조 개선</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+  <p>전송 수단인 Redis Streams는 다른 브로커와 비교한 뒤에도 유지했고, 서비스를 다시 모노레포 하나로 통합한 뒤에는 이 이벤트 버스를 제거했습니다.</p>
+
+  <h2 id="배경">배경&nbsp;— 왜 메시징이 필요했나<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>회사의 모놀리스를 회원과 차량, 콘텐츠(CMS) 같은 도메인 서비스로 분리하는 작업이 시작됐고, 저는 회원 서비스를 담당했습니다. 회원 생성&nbsp;· 수정&nbsp;· 탈퇴나 딜러 승인, 공통 코드 변경이 생기면 다른 서비스도 알아야 했습니다. 이벤트 종류만 20여 가지였고, 알아야 하는 쪽은 아래 3곳이었습니다.</p>
+  <ul>
+    <li>차량 서비스</li>
+    <li>CMS</li>
+    <li>서비스를 분리하는 동안 변경 내용을 기존 DB에 다시 반영하는 기존 DB 동기화 서비스</li>
+  </ul>
+  <p>동기 HTTP 호출로 전달하면, 받는 서비스에 장애가 있을 때 보내는 쪽 트랜잭션까지 실패합니다. 반대로 커밋은 됐는데 다른 서비스로 전달이 빠지는 일도 생깁니다. 그래서 서비스 사이 데이터 전달 방식을 제가 먼저 문서로 정하고, 운영 인력과 비용을 따져 Kafka 대신 이미 사용하던 Redis Streams를 선택했습니다. 회원 서비스에 Outbox + Redis Streams + Inbox/DLQ 구조를 팀이 서비스마다 가져다 사용하는 공통 모듈로 먼저 구축했고, 적용 안내 문서를 작성해서 차량&nbsp;· CMS&nbsp;· 기존 DB 동기화 서비스에 순서대로 적용했습니다.</p>
+  <p>이 선택이 계속 맞는지는 운영이 안정된 뒤 다른 브로커와 비교해 다시 검토했습니다. 이후 서비스를 모노레포 하나로 다시 통합하면서, 이 구조는 새 모노레포로 이관하지 않았습니다(결정&nbsp;2). 처음 구축할 때의 제약은 아래와 같았습니다.</p>
+  <ul>
+    <li>서비스 분리 작업과 동시에 혼자 진행해야 했습니다.</li>
+    <li>새 메시지 브로커를 운영할 인력이 없었습니다.</li>
+    <li>토큰 저장과 분산 락 용도로 이미 운영 중인 Redis가 있었습니다.</li>
+  </ul>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>이중 쓰기(dual write) 문제와 Transactional Outbox</h3>
+  <p>"DB에 저장하고 메시지 브로커에 발행한다"는 서로 다른 두 시스템에 기록하는 작업입니다. 둘을 하나의 트랜잭션으로 묶을 수 없어서, DB 커밋 후 발행 전에 프로세스가 종료되면 메시지가 사라집니다. 발행 후 DB가 롤백되면 실제로는 일어나지 않은 일이 다른 서비스에 전달됩니다. 커밋 후 실행되는 이벤트 리스너로 발행해도, "커밋 직후, 발행 직전"에 프로세스가 종료되면 메시지는 여전히 사라집니다.</p>
+  <p>Transactional Outbox는 메시지를 <strong>비즈니스 데이터와 같은 DB 트랜잭션 안에서 outbox 테이블에 INSERT</strong>하는 패턴입니다. 별도 릴레이(스케줄러나 CDC)&#8288;가 outbox를 읽어 브로커로 보냅니다. 커밋되면 "발행할 메시지"가 반드시 남고, 롤백되면 같이 사라집니다. 대신 릴레이가 발행 성공 후 outbox 정리 전에 종료되면 같은 메시지를 다시 발행하므로, 전달 보장은 최소 한&nbsp;번(at-&#8288;least-&#8288;once)&#8288;이 됩니다.</p>
+  <h3>At-least-once와 멱등 소비, 그리고 Inbox</h3>
+  <p>at-&#8288;least-&#8288;once 전달에서는 중복을 받는 쪽이 막아야 합니다. Inbox 패턴은 받은 메시지를 이벤트 ID에 UNIQUE 제약이 걸린 테이블에 먼저 저장해, 같은 ID가 두&nbsp;번 오면 두&nbsp;번째는 저장 단계에서 걸러냅니다. 처리 자체도 여러 번 실행해도 결과가 같은 방식(upsert, 상태 조건 확인)&#8288;으로 구현하면, 중복을 저장 단계와 처리 단계에서 한&nbsp;번씩 거릅니다.</p>
+  <h3>Redis Streams의 기본 동작</h3>
+  <ul>
+    <li><code>XADD</code>: 스트림 끝에 엔트리를 추가합니다. <code class="nws">MAXLEN ~ N</code>을 지정하면 대략 N개를 넘는 오래된 엔트리를 잘라 냅니다(정확히 자르는 것보다 대략 자르는 편이 빠름).</li>
+    <li><strong>Consumer Group</strong>: 그룹 안의 소비자가 엔트리를 분배받습니다. 어디까지 읽었는지는 그룹마다 따로 기록됩니다.</li>
+    <li><strong>PEL(Pending Entries List)</strong>: 소비자에게 전달됐지만 아직 <code>XACK</code>되지 않은 엔트리 목록입니다. 소비자가 중단되면 여기에 남고, <code>XCLAIM</code>/<code>XAUTOCLAIM</code>으로 다른 소비자가 가져갈 수 있습니다.</li>
+    <li><strong><code>XACK</code>는 PEL에서만 삭제합니다.</strong> 스트림 엔트리 본문은 그대로 남습니다. 이 동작을 놓쳐 생긴 문제가 사례&nbsp;3입니다.</li>
+  </ul>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <p>회원 서비스가 데이터를 변경한 순간부터 구독 서비스가 이벤트를 처리할 때까지의 흐름은 아래와 같습니다.</p>
+  <div class="diagram"><pre tabindex="0" class="art">[회원 서비스]
+ 비즈니스 트랜잭션
+  ├─ 회원 데이터 UPDATE
+  └─ outbox INSERT ── 같은 커밋
+ 아웃박스 릴레이 (10초, 분산 락)
+  ├─ 메시지별 락 + REQUIRES_NEW
+  ├─ XADD MAXLEN ~ N ──► Redis Stream ──► 구독 서비스
+  ├─ 성공: 발행 이력 저장, outbox 삭제
+  └─ 실패 5회 → DLQ 대기 상태 → DLQ
+       DLQ 저장도 실패 → 최종 실패 상태(행 보존) + 메시지 유실 경고 알림
+
+[구독 서비스: 차량 / CMS / ...]
+ 스트림 소비자 (저장 전용)
+  ├─ inbox INSERT (이벤트 ID UNIQUE, 대기 상태)
+  └─ XACK (곧바로)
+ 인박스 처리 스케줄러
+  └─ 행 잠금(FOR UPDATE) → 처리 중 상태
+     → 핸들러 실행 → 완료 상태 (한 트랜잭션)
+     실패 3회 → 실패 상태 → 구독 DLQ + 알림</pre></div>
+
+  <h3>발행 쪽: 폴링 전체 락 + 메시지 단위 락</h3>
+  <p>여러 인스턴스가 동시에 outbox를 폴링하면 같은 메시지를 중복 발행합니다. 그래서 폴링 전체를 분산 락으로 감싸 한 인스턴스만 폴링하게 했습니다(락을 못 잡으면 기다리지 않고 건너뜀). 메시지 하나하나도 락과 <code>REQUIRES_NEW</code> 트랜잭션 안에서 발행했습니다.</p>
+  <p>폴링 락만 있으면, 처리가 길어져 락 유지 시간이 지났을 때 두 인스턴스가 겹칠 수 있습니다. 메시지 단위 락은 이때의 중복 발행을 한&nbsp;번 더 막습니다. 일반 메시지와 DLQ 대기 메시지는 배치 크기를 따로 정해, 일반 메시지가 많아도 DLQ 이동이 밀리지 않게 했습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 아웃박스 릴레이: 한 인스턴스만 폴링하고 메시지마다 독립 트랜잭션으로 발행</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">주기마다
+</span><span class="ln" style="--i:2">  폴링 전체 분산 락을 기다리지 않고 시도
+</span><span class="ln" style="--i:2">  락을 못 잡으면 → 이번 주기는 건너뜀
+</span><span class="ln" style="--i:2">  대기 중인 아웃박스 메시지를 정해진 개수만큼 읽기
+</span><span class="ln" style="--i:2">  각 메시지에 대해 (메시지 단위 락 + 새 트랜잭션, REQUIRES_NEW)
+</span><span class="ln" style="--i:4">    이미 다른 곳에서 처리돼 행이 없으면 → 건너뜀
+</span><span class="ln" style="--i:4">    스트림에 추가 (XADD MAXLEN ~ 로 길이 상한)
+</span><span class="ln" style="--i:4">    발행 이력 저장
+</span><span class="ln" style="--i:4">    아웃박스 행 삭제
+</span><span class="ln" style="--i:2">  DLQ 대기 메시지는 따로 정한 개수만큼 읽어 DLQ로 이동</span></code></pre>
+
+  <h3>소비 쪽: "저장하고 바로 ACK"하는 Inbox</h3>
+  <p>소비자는 일부러 <strong>아무 비즈니스 처리도 하지 않습니다.</strong> 받자마자 inbox 테이블에 대기 상태로 저장하고 곧바로 <code>XACK</code>합니다. 저장 전에 소비자가 중단돼 ACK되지 않은 엔트리는, 30초 이상 처리되지 않고 남아 있으면 <code>XCLAIM</code>으로 회수합니다. 이렇게 분리한 이유는 아래와 같습니다.</p>
+  <ul>
+    <li>ACK가 바로 나가므로 PEL이 짧게 유지됩니다.</li>
+    <li>Redis 장애와 비즈니스 처리 실패가 서로 다른 곳에서 드러납니다.</li>
+    <li>재시도 횟수와 DLQ 여부를 Redis가 아니라 DB 행의 상태로 관리할 수 있습니다.</li>
+  </ul>
+  <p>소비자가 하는 일은 아래가 전부입니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 스트림 소비자: 처리하지 않고 인박스에 저장한 뒤 바로 ACK</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">스트림 메시지 수신
+</span><span class="ln" style="--i:2">  메시지에서 이벤트 ID 꺼내기
+</span><span class="ln" style="--i:2">  인박스 테이블에 대기 상태로 저장 시도
+</span><span class="ln" style="--i:4">    이벤트 ID UNIQUE 제약 위반이면 → 중복으로 보고 로그만 남김
+</span><span class="ln" style="--i:2">  저장됐거나 이미 있으면 → XACK
+</span><span class="ln">(비즈니스 처리는 별도 스케줄러가 인박스 행을 읽어서 한다)</span></code></pre>
+  <p>실제 처리는 별도 스케줄러가 맡습니다. inbox 행을 <code class="nws">SELECT ... FOR UPDATE</code>(락 대기 최대 5초)&#8288;로 잡아 처리 중 상태로 변경하고, 핸들러 실행과 완료 표시를 <strong>한 트랜잭션</strong>에서 합니다. 핸들러가 없는 이벤트 타입은 무시 상태로 표시해 무한 재시도를 막습니다.</p>
+  <p>3회 실패하면 실패 상태로 변경해 구독 DLQ에 넣고, 커밋 후에 알림을 보냅니다. 운영용으로 DLQ 재처리 API와 Slack 알림 모니터링도 추가했습니다.</p>
+
+  <h3>순서 역전에 대비한 버전 가드 upsert</h3>
+  <p>Outbox에서 재시도가 발생하면 순서가 뒤집힙니다. <code>msg1(v1)</code> 발행 실패&nbsp;→ <code>msg2(v2)</code> 발행 성공&nbsp;→ <code>msg1</code> 재시도 성공이면, 소비자는 v2 다음에 v1을 받아 최신 값을 옛 값으로 덮어씁니다.</p>
+  <p>그래서 이벤트 내용에 버전 번호를 넣고, 소비 쪽은 "현재 버전 이상이면 건너뛰고, 아니면 upsert(삭제 상태였다면 복구)"하도록 변경했습니다. <strong>생성 이벤트도 upsert로</strong> 처리해, 생성보다 수정 이벤트가 먼저 도착하는 경우도 처리했습니다. 버전 번호를 만드는 방법은 결정&nbsp;4에 있습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 딜러 정보 반영: 버전 가드 upsert로 늦게 온 옛 이벤트 버리기</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">트랜잭션 시작
+</span><span class="ln" style="--i:2">  대상 행을 잠금 조회 (SELECT … FOR UPDATE)
+</span><span class="ln" style="--i:2">  행이 없으면 → 이벤트 내용으로 새로 저장하고 종료
+</span><span class="ln" style="--i:4">    (생성보다 수정이 먼저 와도 흡수)
+</span><span class="ln" style="--i:2">  이벤트 버전 ≤ 저장된 버전이면 → 경고 로그 후 버림
+</span><span class="ln" style="--i:2">  아니면 → 이벤트 내용으로 덮어쓰기 (삭제 상태였다면 복구까지)
+</span><span class="ln">커밋</span></code></pre>
+
+  <h3>이벤트 내용의 개인정보 암호화</h3>
+  <p>회원 이벤트에는 연락처와 이름, 이메일 같은 개인정보가 들어갑니다. 메시지는 스트림뿐 아니라 발행 이력 테이블과 DLQ, 장애 알림 메시지에도 남습니다. 평문으로 두면 개인정보가 시스템 곳곳에 흩어집니다.</p>
+  <p>그래서 발행 전에 이 개인정보 필드를 AES-&#8288;256(CBC 모드)&#8288;으로 암호화하고, <strong>메시지마다 새로 만든 무작위 초기화 벡터(IV)</strong>를 앞에 붙여 전송했습니다. 구독 서비스는 받은 뒤 복호화합니다. CBC는 암호문이 변조됐는지 검증하지 못해서, 이후 따로 개발한 본인인증&nbsp;· 개인정보 원장 플랫폼에서는 변조 검증까지 하는 AES-GCM을 기본으로 사용했습니다.</p>
+
+  <h3>SQS로 확장: 리스너 위치, DLQ, 보정 배치</h3>
+  <p>이후 모듈러 모놀리스 형태로 재편한 새 백엔드에는 Redis Streams 이벤트 버스를 이관하지 않았습니다. 다른 프로세스로 메시지를 잃지 않고 넘기는 수단은 AWS SQS 하나로 정했습니다(결정&nbsp;2). SQS를 사용하는 비동기 경계에서도 원칙은 같습니다.</p>
+  <ul>
+    <li><strong>탈퇴 후처리 큐</strong>: 탈퇴 여부는 회원 서비스의 데이터가 기준입니다. 다른 쪽에는 진행 상황을 담는 큐만 있고, 큐에 넣기가 실패해도 이미 확정된 탈퇴를 되돌리지 않습니다. 대신 보정 배치가 회원 서비스 데이터와 비교해 빠진 건을 채웁니다.</li>
+    <li><strong>AI 사진 검수 결과 큐</strong>: 리스너를 API 서버가 아니라 항상 실행 중인 배치 서버에 두었습니다. 그래서 API 서버 대수에 따라 소비자 수가 늘지 않고, API 배포 중에도 메시지 수신이 끊기지 않습니다. 리스너는 받은 본문을 API 내부 엔드포인트로 넘기기만 합니다. 검증과 트랜잭션, 멱등성은 API가 맡고, 검수를 요청해 둔 상태이거나 요청이 실패한 상태일 때만 결과를 반영합니다. 메시지 처리 규칙은 아래와 같습니다.
+      <ul>
+        <li>정상 반환이면 메시지를 삭제합니다.</li>
+        <li>예외가 나면 남겨 두고, 정해진 시간이 지나면 다시 전달됩니다.</li>
+        <li>JSON이 아닌 메시지는 정해진 수신 횟수를 넘기면 DLQ로 갑니다.</li>
+        <li>로그에 함께 남기는 값에는 형식을 검증한 ID만 넣습니다.</li>
+      </ul></li>
+  </ul>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>결정은 4가지였습니다.</p>
+  <ol>
+    <li>발행이 빠지지 않게 하는 방법(Outbox)</li>
+    <li>메시지를 전달할 수단(Redis Streams로 시작해 유지했다가 재통합 뒤 없앰)</li>
+    <li>소비자가 ACK하는 시점(Inbox)</li>
+    <li>뒤집힌 순서를 판단하는 기준(버전 번호)</li>
+  </ol>
+  <p>처음에는 서비스 사이 데이터 전달 방식을 문서로 정하면서, 운영 인력과 비용을 따져 Kafka 대신 Redis Streams를 선택했습니다. 운영이 안정된 뒤에는 후보 3개를 여러 기준으로 다시 비교했습니다. 그때 비교한 것은 “당시 검토”, 지금 돌아보며 추가한 것은 “돌아보면”으로 표시했습니다.</p>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 발행은 Transactional Outbox + 폴링 릴레이로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>서비스 분리 초기, 회원 서비스 하나에서 20여 종 이벤트를 3개 서비스로 전달해야 했습니다. 회원 데이터 변경이 커밋됐는데 알림이 빠지면 다른 서비스의 회원 정보가 어긋난 채로 남습니다. CDC 같은 새 인프라를 운영할 여유는 없었습니다.</dd>
+      <dt class="key">선택</dt><dd>비즈니스 트랜잭션 안에서 outbox 행을 INSERT하고, 10초 주기 스케줄러가 분산 락으로 한 인스턴스만 폴링해 메시지별 <code>REQUIRES_NEW</code> 트랜잭션으로 발행합니다. 5회 실패하면 DLQ로 보내고, DLQ 저장마저 실패하면 행을 보존하고 알림을 발송합니다.</dd>
+      <dt class="key">근거</dt><dd>커밋 후 리스너는 커밋이 끝난 뒤 실행되므로, 그 사이에 프로세스가 종료되거나 발행이 실패하면 되돌릴 트랜잭션이 없습니다(Spring 공식 문서). Outbox는 이미 있는 DB와 Redis만으로 이 구간의 유실을 막습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>커밋 후 이벤트 리스너에서 바로 발행(돌아보면)</strong>&nbsp;— 커밋 직후&nbsp;· 발행 직전에 장애가 발생하면 메시지가 사라지고, 유실을 알아챌 방법이 없음</li>
+        <li><strong>CDC(DB 변경 로그를 읽어 발행하는 방식, 당시 검토)</strong>&nbsp;— 폴링 부하가 없지만 Kafka 기반 도구를 함께 운영해야 해서, 지금 규모에서는 운영 부담이 이득보다 크다고 판단함(결정&nbsp;2)</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>전달은 at-least-once라 중복이 생기고(소비 쪽 멱등 처리가 필수), 발행이 폴링 주기만큼 늦어집니다.</dd>
+      <dt>다시 선택한다면</dt><dd>폴링 락 + 메시지 락 대신 <code>SELECT ... FOR UPDATE SKIP LOCKED</code>로 여러 인스턴스가 outbox 행을 나눠 발행하도록 하려고 합니다. 커밋 직후 "새 메시지 있음" 알림으로 바로 발행하고, 폴링은 누락 보완용으로만 둘 생각입니다.</dd>
+    </dl>
+  </details>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 전송 계층: Redis Streams로 시작해 비교 뒤 유지했고, 재통합 뒤에는 없앰</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>처음에는 새 브로커를 운영할 사람과 시간이 없었고, 토큰 저장과 분산 락에 사용하던 Redis가 이미 있었습니다. 운영이 안정된 뒤 “브로커를 교체해야 하나”를 따졌고, 이후 서비스를 한 모노레포의 모듈러 모놀리스로 다시 모으게 됐습니다.</dd>
+      <dt class="key">선택</dt><dd><ol>
+          <li>처음: 운영 인력과 비용을 따져 Kafka 대신, 이미 운영 중인 Redis 위에 Redis Streams로 시작했습니다.</li>
+          <li>비교 뒤: Redis Streams를 유지했습니다.</li>
+          <li>재통합 뒤: 서비스 간 이벤트 버스를 두지 않고, 커밋 후 리스너와 정기 보정 배치로 맞춥니다. 프로세스 간 전달은 AWS SQS 하나로 정했고, 기존 구독 서버가 남아 있는 동안에는, 발행 기능만 있는 임시 연결 모듈이 같은 스트림에 이벤트를 발행합니다.</li>
+        </ol></dd>
+      <dt class="key">근거</dt><dd>비교한 후보 3개(Redis Streams&nbsp;· 관리형 Kafka&nbsp;· 관리형 ActiveMQ) 모두 현재 메시지 양은 충분히 감당할 수 있어서, 차이는 운영 요구와 비용에서 났습니다. 재통합 뒤에는 이벤트의 주된 용도였던 서비스 간 사본 동기화가 사라져, 커밋 후 리스너와 보정 배치로 충분하다고 판단했습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>Kafka(관리형, 당시 검토)</strong>&nbsp;— 지난 메시지를 다시 읽거나 오래 보관할 수 있지만 그런 기능이 늘 필요하지는 않았고, 3년 비용 견적이 약 4배에 수개월의 마이그레이션 부담이 있었음</li>
+        <li><strong>기존 Outbox + Redis Streams를 새 모노레포로 이관(당시 검토)</strong>&nbsp;— 같은 프로세스 안의 일에 브로커를 거칠 이유가 없었고, 발행&nbsp;· 구독&nbsp;· DLQ 코드를 계속 유지해야 함</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>Redis Streams를 사용하는 동안에는 MAXLEN으로 잘린 메시지를 다시 읽을 수 없었고, 순서가 스트림 단위로만 보장돼 결정&nbsp;4가 필요했습니다. 없앤 뒤에는 커밋 직후 프로세스가 종료되면 그 이벤트는 다음 보정 배치에서야 맞춰집니다.</dd>
+      <dt>다시 선택한다면</dt><dd>서비스를 다시 분리하게 되면, 비교 때 정한 질문(임의 시점부터 다시 읽기, 7일 이상 보관, 스키마 호환성 자동 검증 등 5개) 중 2개 이상에 해당할 때 Kafka를 선택하려고 합니다.</dd>
+    </dl>
+  </details>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 소비자는 처리하지 않고 저장한 뒤 바로 ACK(Inbox)</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>구독 서비스마다 핸들러가 수십 개였고, 실패 시 재시도 횟수와 DLQ 행을 운영자가 조회&nbsp;· 재처리할 수 있어야 했습니다. 중복 수신은 at-&#8288;least-&#8288;once 때문에 반드시 발생합니다.</dd>
+      <dt class="key">선택</dt><dd>소비자는 inbox 테이블(이벤트 ID UNIQUE)&#8288;에 대기 상태로 저장만 하고 즉시 <code>XACK</code>합니다. 처리는 별도 스케줄러가 행 잠금&nbsp;→ 핸들러 실행&nbsp;→ 완료 표시를 한 트랜잭션으로 하고, 3회 실패하면 구독 DLQ와 알림으로 보냅니다.</dd>
+      <dt class="key">근거</dt><dd>재시도 횟수와 상태가 DB 행에 있어, DLQ 재처리 API와 모니터링을 일반 쿼리로 구현할 수 있었습니다. 중복은 UNIQUE 제약이 저장 단계에서 거릅니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>처리까지 끝낸 뒤 ACK, 재시도는 PEL + <code>XAUTOCLAIM</code>(돌아보면)</strong>&nbsp;— 재시도 횟수와 실패 사유를 Redis에서만 알 수 있어 조회&nbsp;· 재처리 도구를 따로 개발해야 하고, Redis 장애와 비즈니스 실패가 섞임</li>
+        <li><strong>핸들러 없는 이벤트를 DLQ로 이동(당시 검토)</strong>&nbsp;— 의도적으로 구독하지 않는 이벤트까지 DLQ에 쌓여, 무시 상태로 남기는 방식을 선택함</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>메시지마다 DB 쓰기가 1회 늘고, 처리가 스케줄러 주기만큼 늦어집니다. 구독 쪽은 모든 인스턴스가 2초마다 조회해, 계산상 발행 쪽 폴링보다 5배 많은 SELECT를 실행했습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>완료 행의 보관 기간과 정리 배치를 초기에 정하고, 처리 스케줄러는 "새 메시지 알림을 받으면 즉시 처리, 폴링은 재시도용"으로 변경하려고 합니다.</dd>
+    </dl>
+  </details>
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;4</span> 순서 역전은 구성 테이블의 <code>@Version</code> 합산으로 판단</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>Outbox 재시도 때문에 옛 이벤트가 새 이벤트보다 늦게 도착할 수 있었습니다. 딜러는 회원&nbsp;· 딜러 기본&nbsp;· 딜러 상세 3개 테이블이 함께 바뀌는 한 단위(Aggregate)&#8288;였고, 운영 중인 테이블의 스키마를 변경하려면 여러 환경의 마이그레이션을 맞춰야 했습니다.</dd>
+      <dt class="key">선택</dt><dd>세 테이블의 JPA 버전 컬럼(<code>@Version</code>) 값을 합산해 이벤트의 버전 번호로 넣고, 소비 쪽은 저장된 버전 이하이면 건너뛰는 버전 가드 upsert를 합니다.</dd>
+      <dt class="key">근거</dt><dd>스키마 변경이 없고, 어느 테이블이 바뀌든 JPA가 그 테이블의 버전을 증가시키므로 합은 증가하기만 합니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>발행 이력의 시각 비교(당시 검토)</strong>&nbsp;— 재시도 시각과 서버 시계에 따라 역전 판단이 틀릴 수 있음</li>
+        <li><strong>Aggregate 버전 컬럼 신설(당시 검토)</strong>&nbsp;— 의미가 명확하지만, 스키마를 변경하고 모든 쓰기 경로에서 버전을 증가시키도록 보장해야 해서 당장은 비용이 컸음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>"왜 합인가"를 모르는 사람에게는 읽기 어려운 규칙입니다. 서로 다른 테이블이 동시에 바뀌면 합이 같아질 수 있어 동률 규칙이 필요합니다.</dd>
+      <dt>다시 선택한다면</dt><dd>처음부터 Aggregate 단위 버전 컬럼을 두려고 합니다. 합산은 스키마를 변경하지 못하는 상황의 임시 해법이었습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 메시징 구조를 운영하던 중, 구독 쪽 재시도 카운트가 늘지 않아 실패 이벤트가 DLQ로 가지 못함</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>Outbox&nbsp;· Redis Streams&nbsp;· Inbox 구조를 여러 서비스에 이식해 운영하고 있었습니다. 구독 쪽은 처리에 실패한 이벤트를 스케줄러가 최대 횟수까지 재시도한 뒤 DLQ로 옮기게 되어 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>계속 실패하는 구독 이벤트가 최대 재시도에 도달하지 않고 계속 재처리됐습니다. 실패 이벤트가 DLQ와 알림으로 가지 않아 운영자가 알 수 없었고, 같은 실패가 주기마다 반복됐습니다.</dd>
+      <dt class="key">원인</dt><dd>핸들러가 항상 예외를 던지는 이벤트를 넣고 스케줄러를 여러 번 실행해 보니 실패 횟수가 0에 머물렀습니다. 3가지가 겹쳐 있었습니다.
+        <ol>
+          <li>스케줄러는 inbox 행의 PK를 전달하는데, 카운트 증가는 이벤트 ID로 조회해 대상이 어긋났습니다.</li>
+          <li>카운트 증가가 핸들러와 같은 트랜잭션 안에 있어, 핸들러 예외로 롤백될 때 함께 사라졌습니다.</li>
+          <li>처리 중으로 남은 행은 재처리 대상에서 빠졌습니다.</li>
+        </ol></dd>
+      <dt class="key">해결</dt><dd>PK 기준 증가 메서드를 <code>REQUIRES_NEW</code>로 분리해 롤백과 무관하게 커밋되게 하고, 오래전부터 처리 중으로 남은 행도 재처리 대상에 넣었습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>스케줄러 테스트로 실패 카운트가 PK 기준으로 커밋되는지와 오래 처리 중으로 남은 행이 회수되는지를 고정했습니다. <strong>실패를 기록하는 쓰기는 실패한 트랜잭션과 다른 트랜잭션에서 한다</strong>는 규칙도 정했습니다. 같은 원칙으로 발행 쪽을 점검하다 사례&nbsp;2를 찾았습니다.</dd>
+    </dl>
+  </details>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 같은 원칙으로 발행 쪽을 점검하던 중, 발행 실패가 기록되지 않고 최종 실패 메시지는 삭제됨</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>사례&nbsp;1에서 정한 규칙(실패 기록은 실패한 트랜잭션과 다른 트랜잭션에서)&#8288;으로 발행 쪽 outbox 처리 코드를 점검했습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>발행 쪽에서도 재시도 카운트가 계속 0이어서, 계속 실패하는 메시지는 DLQ로 가지 못했습니다. DLQ 저장까지 최대 횟수만큼 실패하면 outbox 행이 <strong>삭제</strong>되어, 메시지가 로그 한 줄로만 남고 DB에서 사라져 재처리할 수 없었습니다.</dd>
+      <dt class="key">원인</dt><dd>Redis나 이력 저장 실패로 트랜잭션이 롤백 전용으로 표시되면, 그 안에서 호출한 실패 기록까지 같이 롤백됐습니다. 최종 실패를 로그만 남기고 삭제하는 정책도 문제였습니다.</dd>
+      <dt class="key">해결</dt><dd>상태 반영을 별도 복구 서비스의 <code>REQUIRES_NEW</code>로 분리했습니다. 최종 실패 상태를 새로 추가해서, 행을 보존한 채 메시지 유실 경고 알림을 발송하도록 했습니다.</dd>
+      <dt class="key">결과</dt><dd>최종 실패 행이 남아, 알림을 받은 뒤 원문을 DB에서 바로 찾을 수 있습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>복구 서비스 테스트로, 호출한 트랜잭션이 롤백 전용으로 표시돼도 실패 기록이 커밋되는지와 DLQ 저장이 계속 실패해도 행이 남는지를 고정했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 메시징 구조를 차량 서비스로 이식해 운영하던 중, XACK 후에도 스트림 엔트리가 남아 Redis 메모리 부족</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>같은 메시징 구조를 차량 서비스로 이식했습니다. 그 서비스의 Redis에는 스트림&nbsp;· 락과 대용량 캐시가 함께 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>그 서비스가 사용하는 Redis에서 메모리 부족(OOM)&#8288;이 발생했습니다. 같은 Redis를 사용하는 스트림과 락, 캐시의 쓰기가 실패할 수 있는 상태였습니다.</dd>
+      <dt class="key">원인</dt><dd>발행 경로에 길이 제한이 없고 소비 쪽은 <code>XACK</code>만 하는 것을 코드에서 확인했습니다. <code>XADD</code>만 하고 <strong>길이를 자르는 처리가 없었습니다</strong>. <code>XACK</code>는 PEL에서만 항목을 지우고 스트림 엔트리는 남기므로(여러 그룹이 각자 읽는 로그라서), 소비자가 정상적으로 처리 완료를 보내도 스트림 길이가 계속 늘었습니다. 그래서 처리가 끝난 메시지가 전부 메모리에 쌓였습니다. 같은 Redis에 대용량 캐시가 함께 있던 것이 두&nbsp;번째 원인이었습니다.</dd>
+      <dt class="key">해결</dt><dd>발행 코드에 <code class="nws">XADD MAXLEN ~</code>로 길이 상한을 두고, <strong>캐시용 Redis와 스트림&nbsp;· 락용 Redis를 물리적으로 분리했습니다.</strong> 캐시는 삭제되어도 DB에서 다시 채우면 되지만, 메시지와 락은 삭제되면 안 되기 때문입니다(캐시 쪽은 <a href="Redis-캐시-전략.html">Redis 캐시 글</a>). 길이 상한은 구독자가 그 안에 다 읽는다는 가정이라, 구독자가 느려지면 아직 안 읽은 엔트리가 잘릴 수 있습니다.</dd>
+    </dl>
+  </details>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;4</span> Redis 분리 설정을 처음 배포한 뒤 주입 설정을 확인하던 중, 스트림 컴포넌트가 캐시용 Redis에 연결될 수 있는 주입 설정을 발견</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>사례&nbsp;3의 해결로 캐시용 Redis와 스트림&nbsp;· 락용 Redis를 나누는 설정을 처음 배포했습니다. 두 Redis는 같은 타입의 Spring 빈 두&nbsp;개로 주입됐습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>스트림 컴포넌트(발행&nbsp;· 소비&nbsp;· DLQ 재처리&nbsp;· 분산 락)&#8288;가 메시징용이 아닌 <strong>캐시용</strong> Redis에 연결될 수 있는 구조였습니다. 그러면 메시지와 락이 다시 캐시와 같은 Redis에 쌓여 분리한 효과가 없어질 수 있었습니다.</dd>
+      <dt class="key">원인</dt><dd>캐시용 빈이 기본 주입 대상(<code>@Primary</code>)&#8288;이었고, 같은 타입의 빈이 둘이면 생성자 파라미터 이름보다 기본 주입 대상이 먼저 적용됩니다. 게다가 생성자를 자동으로 만들어 주는 Lombok은 필드에 붙인 주입 대상 지정(<code>@Qualifier</code>)&#8288;을 기본적으로 생성자 파라미터로 복사하지 않습니다. Lombok 설정에 따로 등록한 애너테이션만 복사합니다.</dd>
+      <dt class="key">해결</dt><dd>주입 지점 4곳에 <code>@Qualifier</code>를 붙이고, Lombok 설정에 이 애너테이션을 등록해 생성자 파라미터로 복사되게 했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>Outbox는 유실을 막지만 중복과 순서 역전은 막지 못합니다.</summary><p>Outbox를 넣은 뒤에도 재시도 때문에 같은 이벤트가 두&nbsp;번 오거나, 옛 이벤트가 새 이벤트보다 늦게 도착하는 경우가 생겼습니다. 소비 쪽의 이벤트 ID UNIQUE 제약과 버전 가드 upsert를 함께 적용하고 나서야 구독 서비스의 데이터가 맞았습니다.</p></details>
+    <details><summary>실패를 기록하는 쓰기는 실패한 트랜잭션과 다른 트랜잭션에서 합니다.</summary><p>구독 쪽은 핸들러 예외로, 발행 쪽은 롤백 전용 표시로 실패 카운트가 함께 롤백돼 재시도 횟수가 0에 머물렀습니다. 같은 실수가 양쪽에서 발생했습니다. 그 뒤로 실패 기록은 <code>REQUIRES_NEW</code>로 따로 커밋하고, 그 동작을 테스트로 고정합니다.</p></details>
+    <details><summary>이벤트 버스가 필요한지는 브로커보다 데이터를 어디에 두느냐에 달려 있었습니다.</summary><p>브로커를 비교하는 동안에는 Redis Streams를 유지할지 교체할지만 따졌습니다. 그런데 서비스를 다시 통합하고 다른 서비스가 회원 사본 대신 회원 서비스를 조회하도록 변경하자, 이 버스가 맞추던 사본 동기화 자체가 사라졌습니다. 그 뒤로는 메시징 기술을 선택하기 전에 어느 서비스가 데이터를 소유하는지와 사본을 둘지부터 정합니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html">Spring Framework Reference&nbsp;— Transaction-&#8288;bound Events</a>&nbsp;— <code>AFTER_COMMIT</code> 리스너가 커밋이 끝난 뒤 실행된다는 동작을 확인했습니다.</li>
+    <li><a href="https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-primary.html">Spring Framework Reference&nbsp;— Fine-&#8288;tuning Annotation-&#8288;based Autowiring with @Primary</a>&nbsp;— 같은 타입의 빈이 여럿일 때 <code>@Primary</code> 빈이 우선 주입되는 규칙을 확인했습니다.</li>
+    <li><a href="https://redis.io/docs/latest/commands/xack/">Redis Docs&nbsp;— XACK</a>&nbsp;— <code>XACK</code>가 Consumer Group의 PEL에서 항목을 삭제하는 명령임을 확인했습니다.</li>
+    <li><a href="https://projectlombok.org/features/constructor#supported-configuration-keys">Project Lombok&nbsp;— @RequiredArgsConstructor: Supported configuration keys</a>&nbsp;— <code>lombok.<wbr>copyableAnnotations</code>에 적은 애너테이션만 필드에서 생성자 파라미터로 복사된다는 설명을 확인했습니다.</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="미니게임-보상-한-번만-지급.html"><span class="t">미니게임 보상 지급 설계&nbsp;— 서버 발급 게임과 잠금 행으로 재전송&nbsp;· 동시 요청에도 한&nbsp;번만 지급</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Idempotency, Spring Transaction</span></a></li>
+      <li><a href="HTTP-클라이언트-커넥션-수명-교체.html"><span class="t">HTTP 클라이언트 주기적 교체&nbsp;— 로드밸런서가 1시간 된 커넥션을 끊기 전에 JDK HttpClient를 새로 만드는 장치</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.11&nbsp;– 2026.12</span></a></li>
+      <li><a href="멱등성-설계.html"><span class="t">멱등성 설계&nbsp;— 보상 지급&#8288;·<wbr>상품권 발송&#8288;·<wbr>외부 API에서 중복 요청을 한&nbsp;번만 처리하기</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.05&nbsp;– 2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Idempotency</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=distributed">분산 시스템 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="외부-API-연동-회복탄력성.html"><span class="dir">← 이전 글</span><strong>외부&#8288;·<wbr>내부 API 연동 장애 대응</strong></a><a class="next" href="클라우드-온프레미스-메시징-장애-격리.html"><span class="dir">다음 글 →</span><strong>클라우드&nbsp;· 단지 서버 통신 구조 개선</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a><a href="../projects/msa-first-split.html">이 글과 이어지는 프로젝트 →</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

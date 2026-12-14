@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>현업 사례 · 기술 노트</title>
+<meta name="description" content="데이터베이스 · 동시성, 분산 시스템, 보안, AI 엔지니어링 등 백엔드 개발에서 겪은 설계와 문제 해결을 정리한 글입니다.">
+<meta property="og:title" content="현업 사례 · 기술 노트">
+<meta property="og:description" content="데이터베이스 · 동시성, 분산 시스템, 보안, AI 엔지니어링 등 백엔드 개발에서 겪은 설계와 문제 해결을 정리한 글입니다.">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body>
+<!-- 이 페이지는 사이트가 가진 틀이다(sync_blog.py 가 덮지 않음). build 구역 안은 build_site.py 가 posts.json 으로 채운다 -->
+<!-- build:header root=.. current=blog -->
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+<!-- /build -->
+
+<!-- build:blog-list root=.. -->
+<main id="main" tabindex="-1" class="container list-page">
+  <header class="page-head list-head">
+    <h1>현업에서 내린 설계 결정과<br>장애 대응을 기록합니다</h1>
+    <p class="lead">업무를 진행하면서 겪은 문제와 개발 생산성을 높이기 위한 작업을 정리했습니다.<span class="lead-more"><br>프로세스는 실제 코드 대신 의사&nbsp;코드로 옮겼습니다.</span></p>
+  </header>
+
+  <div class="list-layout">
+    <aside class="list-side" aria-label="글 찾기">
+      <form class="list-search" role="search" aria-label="글 검색" id="filters" hidden>
+        <label class="label" for="q">글 검색</label>
+        <div class="search-box">
+          <input id="q" name="q" type="search" placeholder="제목, 기술 이름" autocomplete="off">
+          <button type="button" class="search-clear" data-clear-q aria-label="검색어 지우기" hidden>지우기</button>
+        </div>
+      </form>
+      <details class="topic-fold" id="topic-fold" open>
+        <summary><span class="fold-k">주제</span>&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="fold-v" id="topic-fold-state">전체 29편</span></summary>
+        <nav class="topic-nav" aria-labelledby="topic-title">
+          <p class="label" id="topic-title">주제</p>
+          <ul class="topic-list">
+            <li><a href="index.html" data-cat="all" data-label="전체" data-n="29" aria-current="true">전체 <span class="n">29<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=ai" data-cat="ai" data-label="AI 엔지니어링" data-n="7">AI 엔지니어링 <span class="n"><span class="visually-hidden">전체 </span>7<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=distributed" data-cat="distributed" data-label="분산 시스템" data-n="4">분산 시스템 <span class="n"><span class="visually-hidden">전체 </span>4<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=architecture" data-cat="architecture" data-label="아키텍처" data-n="3">아키텍처 <span class="n"><span class="visually-hidden">전체 </span>3<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=database" data-cat="database" data-label="데이터베이스 · 동시성" data-n="7">데이터베이스&nbsp;· 동시성 <span class="n"><span class="visually-hidden">전체 </span>7<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=cache" data-cat="cache" data-label="캐시 · 성능" data-n="1">캐시&nbsp;· 성능 <span class="n"><span class="visually-hidden">전체 </span>1<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=infra" data-cat="infra" data-label="인프라 · 운영" data-n="3">인프라&nbsp;· 운영 <span class="n"><span class="visually-hidden">전체 </span>3<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=security" data-cat="security" data-label="보안" data-n="2">보안 <span class="n"><span class="visually-hidden">전체 </span>2<span class="visually-hidden">편</span></span></a></li>
+            <li><a href="index.html?cat=network" data-cat="network" data-label="네트워크 · IoT" data-n="2">네트워크&nbsp;· IoT <span class="n"><span class="visually-hidden">전체 </span>2<span class="visually-hidden">편</span></span></a></li>
+          </ul>
+        </nav>
+        <nav class="topic-nav kind-nav" aria-labelledby="kind-title">
+          <p class="label" id="kind-title">구분</p>
+          <ul class="topic-list kind-filter">
+            <li><a href="index.html?kind=productivity" data-kind="productivity" data-label="개발 생산성">개발 생산성 <span class="n"><span class="visually-hidden">전체 </span>3<span class="visually-hidden">편</span></span></a></li>
+          </ul>
+        </nav>
+      </details>
+    </aside>
+
+    <div class="topic-groups" id="post-groups">
+      <div class="list-status" id="list-status" hidden>
+        <p class="status-text" id="count" aria-live="polite" aria-atomic="true"></p>
+        <button type="button" class="btn small" data-reset hidden>초기화</button>
+      </div>
+      <section class="topic-group" data-cat="ai" aria-labelledby="cat-ai">
+        <h2 id="cat-ai">AI 엔지니어링</h2>
+        <p class="desc">사내 AI 협업 플랫폼, LLM 파이프라인, AI 개발 도구</p>
+        <ul class="post-rows">
+          <li data-search="AI 코딩 에이전트 병렬 운용 — 역할 분리와 지시 파일 루프로 세션 여러 개를 운용한 방법과 장단점 Claude Code·Codex 세션 여러 개를 역할별로 나눠 운용한 방법(커밋은 한 세션만, 지시 · 보고 파일 루프, worktree 배치, herdr 세션 제어, 훅과 검증)과 운용하며 겪은 장점 · 단점을 정리했습니다. AI 엔지니어링 Claude Code Codex git worktree herdr Hooks Fitness Function Positive Control 개발 생산성" data-kind="productivity"><a href="AI-코딩-에이전트-병렬-운용.html">
+            <strong class="t">AI 코딩 에이전트 병렬 운용 <span class="kind-badge">개발 생산성</span></strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.07&nbsp;– 2026.12</span>
+            <span class="sub">역할 분리와 지시 파일 루프로 세션 여러 개를 운용한 방법과 장단점</span>
+          </a></li>
+          <li data-search="AI 코딩 에이전트를 사용한 개발 방식 — 지시서·보고서 루프, 독립 검증, 사람이 맡는 결정, worktree · 훅으로 세션 분리, 토큰 절약 AI 코딩 에이전트 세션에 일을 지시서와 보고서로 주고받고, 맥락은 문서에, 검증은 다른 세션에 맡기고, 범위와 정책은 직접 정한 방식을 정리했습니다. 맥 한 대에서 세션을 함께 돌리려고 git worktree · herdr로 작업 트리와 세션을 나누고 훅과 테스트로 규칙을 지킨 방법, 토큰 비용을 덜 쓰려고 정한 규칙도 측정값과 함께 다룹니다. AI 엔지니어링 Claude Code Codex git worktree herdr Hooks Human-in-the-loop Context Management Token Optimization Independent Verification Positive Control 개발 생산성" data-kind="productivity"><a href="AI와-일하는-방식.html">
+            <strong class="t">AI 코딩 에이전트를 사용한 개발 방식 <span class="kind-badge">개발 생산성</span></strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.07&nbsp;– 2026.12</span>
+            <span class="sub">지시서&#8288;·<wbr>보고서 루프, 독립 검증, 사람이 맡는 결정, worktree&nbsp;· 훅으로 세션 분리, 토큰 절약</span>
+          </a></li>
+          <li data-search="사용자 권한을 확인하는 사내 검색(RAG) — 응답 직전 권한 재확인과 CPU 기반 임베딩을 사용한 하이브리드 검색 서버 JVM 안의 KURE-v1 int8 임베딩과 MySQL 전문 검색을 RRF로 합치고 응답 직전에 사용자 본인 토큰으로 권한을 다시 확인하는 사내 검색을 만들면서, 합성 평가 세트에서 유출 0건을 양성 대조로 확인한 방법과 int8 배치 비결정성·종료 시 SIGSEGV 문제를 정리했습니다. AI 엔지니어링 RAG 임베딩 ONNX Runtime 하이브리드 검색 RRF 권한 확인 검색 Transactional Outbox 양자화 검색 평가"><a href="권한을-지키는-사내-검색-RAG.html">
+            <strong class="t">사용자 권한을 확인하는 사내 검색(RAG)</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.10&nbsp;– 2026.11</span>
+            <span class="sub">응답 직전 권한 재확인과 CPU 기반 임베딩을 사용한 하이브리드 검색</span>
+          </a></li>
+          <li data-search="LLM 차량 사진 검수 파이프라인 — 정책 변경 검증과 예외 정보 노출 수정 Claude로 차량 사진을 검수하는 파이프라인을 설계하고, 정책 변경 검증, 정책 조정에 쓰지 않은 자료로 하는 배포 전 평가(홀드아웃), S3 조건부 쓰기를 추가했습니다. 예외 체인에 요청 데이터가 남는 버그와 이미지 처리 시제품의 HEIC 메모리 문제도 수정했습니다. AI 엔지니어링 Claude API Structured Output Prompt Caching LLM Evals S3 Conditional Write Python libvips"><a href="LLM-운영-파이프라인과-평가.html">
+            <strong class="t">LLM 차량 사진 검수 파이프라인</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.10&nbsp;– 2026.11</span>
+            <span class="sub">정책 변경 검증과 예외 정보 노출 수정</span>
+          </a></li>
+          <li data-search="Spring Boot 안에 MCP 서버 직접 구현 — stateless JSON-RPC, 키별 도구 목록, OAuth 인가 서버 SDK 없이 Spring Boot 안에 JSON-RPC 메서드 다섯 개로 stateless MCP 서버를 구현하고, API 키별 도구 목록, HMAC+pepper 키 저장, OAuth 인가 서버, AES-GCM 외부 토큰 암호화를 붙인 과정과 적대적 테스트로 찾은 Slack DM 가드 우회 경로 네 개를 정리했습니다. AI 엔지니어링 MCP JSON-RPC 2.0 Kotlin Spring Boot OAuth 2.1 PKCE AES-GCM AI 에이전트"><a href="MCP-서버-직접-구현.html">
+            <strong class="t">Spring Boot 안에 MCP 서버 직접 구현</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.09&nbsp;– 2026.11</span>
+            <span class="sub">stateless JSON-&#8288;RPC, 키별 도구 목록, OAuth 인가 서버</span>
+          </a></li>
+          <li data-search="AI가 데이터를 만들거나 고치는 작업의 사람 승인 설계 — 제안과 실행 분리, 단일 실행 경로, 대화 승인 제한 로컬 AI가 데이터를 만들거나 고치는 작업을 변경 요청(제안)과 사람 확인 후 실행으로 나누고, 웹 확인과 대화 승인을 하나의 단일 실행 함수에 모아 행 락·조건부 갱신·revision으로 한 번만 실행되게 한 설계와 MySQL 기반 호출 한도, gap lock 데드락 해결을 정리했습니다. AI 엔지니어링 Human-in-the-loop AI 에이전트 안전 프롬프트 인젝션 MCP 상태 머신 SELECT … FOR UPDATE 낙관적 락 Rate Limit"><a href="AI-쓰기-작업-사람-승인-설계.html">
+            <strong class="t">AI가 데이터를 만들거나 고치는 작업의 사람 승인 설계</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.09&nbsp;– 2026.11</span>
+            <span class="sub">제안과 실행 분리, 단일 실행 경로, 대화 승인 제한</span>
+          </a></li>
+          <li data-search="n8n 예외 분석 워크플로 — 소스 코드를 함께 보낸 AI 원인 분석, 수정 PR, 중복 알림 제거 예외 알림을 받는 n8n 워크플로에서 예외가 난 줄의 소스를 읽어 AI에 원인을 묻고, 수정안은 PR로만 남기고 병합은 팀 코드 리뷰를 거치게 했고, 중복 알림은 코드 위치 키로 걸렀습니다. AI 엔지니어링 n8n GitHub REST API Redis LLM Slack 개발 생산성" data-kind="productivity"><a href="n8n-예외-AI-분석-워크플로.html">
+            <strong class="t">n8n 예외 분석 워크플로 <span class="kind-badge">개발 생산성</span></strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2025.12</span>
+            <span class="sub">소스 코드를 함께 보낸 AI 원인 분석, 수정 PR, 중복 알림 제거</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="distributed" aria-labelledby="cat-distributed">
+        <h2 id="cat-distributed">분산 시스템</h2>
+        <p class="desc">서비스 간 메시지와 외부 연동</p>
+        <ul class="post-rows">
+          <li data-search="HTTP 클라이언트 주기적 교체 — 로드밸런서가 1시간 된 커넥션을 끊기 전에 JDK HttpClient를 새로 만드는 장치 로드밸런서가 사용 중인 HTTP/2 커넥션을 1시간에 끊어 생기던 응답 중 EOF를, JDK HttpClient를 수명보다 먼저 교체하고 기동 시 설정값 관계를 검사하는 방식으로 막도록 만들고, 실패를 503과 500으로 나눈 기록입니다. 분산 시스템 JDK HttpClient HTTP/2 AWS ALB Connection Lifetime Spring RestClient Apache HttpClient 5 Virtual Threads ReentrantLock Error Classification"><a href="HTTP-클라이언트-커넥션-수명-교체.html">
+            <strong class="t">HTTP 클라이언트 주기적 교체</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.11&nbsp;– 2026.12</span>
+            <span class="sub">로드밸런서가 1시간 된 커넥션을 끊기 전에 JDK HttpClient를 새로 만드는 장치</span>
+          </a></li>
+          <li data-search="외부·내부 API 연동 장애 대응 — 타임아웃 순서, 서킷 브레이커·벌크헤드, 오류 분류, 세션 검증 fail-open 서비스 분리 뒤 외부·내부 API 호출에서 타임아웃 순서를 맞추고, 서킷 브레이커와 동시성 제한을 직접 구현하고, 오류를 일시·영구·미완료로 나누고, 회원 서비스 장애 때의 세션 검증 규칙을 정한 과정을 정리했습니다. 분산 시스템 Timeout Circuit Breaker Bulkhead Error Classification Fail-open Graceful Degradation"><a href="외부-API-연동-회복탄력성.html">
+            <strong class="t">외부&#8288;·<wbr>내부 API 연동 장애 대응</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.05&nbsp;– 2026.11</span>
+            <span class="sub">타임아웃 순서, 서킷 브레이커&#8288;·<wbr>벌크헤드, 오류 분류, 세션 검증 fail-&#8288;open</span>
+          </a></li>
+          <li data-search="서비스 간 이벤트 전달 — Transactional Outbox, Redis Streams, Inbox/DLQ 설계와 운영 중 문제 해결 서비스를 나눈 뒤 Transactional Outbox와 Redis Streams로 서비스 간 이벤트를 전달하다가, 재통합 뒤 없애기까지의 판단과 함께 롤백되는 재시도 카운트, trim 없는 스트림의 OOM, 이벤트 순서 역전 문제를 해결한 기록입니다. 분산 시스템 Transactional Outbox Redis Streams Inbox Pattern DLQ Idempotency Spring Transaction"><a href="트랜잭셔널-아웃박스와-Redis-Streams.html">
+            <strong class="t">서비스 간 이벤트 전달</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.01&nbsp;– 2026.04</span>
+            <span class="sub">Transactional Outbox, Redis Streams, Inbox/DLQ 설계와 운영 중 문제 해결</span>
+          </a></li>
+          <li data-search="클라우드 · 단지 서버 통신 구조 개선 — 쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리 아파트 IoT 플랫폼에서 클라우드와 단지 온프레미스 서버 사이의 쓰기 요청을 ActiveMQ 메시징으로 모으고, 단지 ID별 큐와 Apache Camel 브리지로 한 단지의 장애가 다른 단지로 번지지 않게 바꾼 과정입니다. 분산 시스템 ActiveMQ Apache Camel Virtual Topic Dead Letter Channel 장애 격리 Kotlin Spring Boot"><a href="클라우드-온프레미스-메시징-장애-격리.html">
+            <strong class="t">클라우드&nbsp;· 단지 서버 통신 구조 개선</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2021.11&nbsp;– 2022.05</span>
+            <span class="sub">쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="architecture" aria-labelledby="cat-architecture">
+        <h2 id="cat-architecture">아키텍처</h2>
+        <p class="desc">서비스 분리와 재통합</p>
+        <ul class="post-rows">
+          <li data-search="레거시 모놀리스 분리와 재통합 — XA 제거, 서비스 분리, 모듈러 모놀리스 전환 새 백엔드를 구축할 때 레거시 DB와 XA로 묶었던 구조를 데이터 소유권 기준의 서비스와 Outbox + Redis Streams 이벤트로 나눴다가, 서비스마다 반복되는 코드와 운영 부담이 팀 인원과 트래픽에 비해 커져 모듈러 모놀리스로 다시 합친 과정과 근거를 정리했습니다. 아키텍처 Strangler Fig XA / 2PC Modular Monolith CQRS-lite Fitness Function Gradle Convention Plugin Redis Streams"><a href="모놀리스에서-MSA-그리고-모듈러-모놀리스.html">
+            <strong class="t">레거시 모놀리스 분리와 재통합</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.01&nbsp;– 2026.09</span>
+            <span class="sub">XA 제거, 서비스 분리, 모듈러 모놀리스 전환</span>
+          </a></li>
+          <li data-search="Map 기반 연동 API를 타입을 명시한 REST API로 — 요청 · 응답 객체, 검증, 하위 호환 결제 연동 API가 Map으로 주고받던 구조의 문제와, 요청 · 응답 객체와 검증으로 정리하면서 기존 앱 · 제휴사 호출을 깨지 않으려고 지킨 규칙을 정리합니다. 아키텍처 Spring Boot Bean Validation REST API 레거시 리팩토링 하위 호환"><a href="Map-기반-연동-API를-타입-있는-REST-API로.html">
+            <strong class="t">Map 기반 연동 API를 타입을 명시한 REST API로</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2023.03&nbsp;– 2023.07</span>
+            <span class="sub">요청&nbsp;· 응답 객체, 검증, 하위 호환</span>
+          </a></li>
+          <li data-search="제조사마다 다른 장비 연동 — 인터페이스와 팩토리로 나누기 골프 연습장 타석기를 앱 예약으로 넓히면서 제조사마다 다른 제어 방식을 장비 제어 인터페이스와 팩토리로 나누고, 예약 시간에 맞춰 배치가 타석기를 켜고 끄게 만든 기록입니다. 아키텍처 Kotlin Spring Boot 팩토리 패턴 장비 연동 @Scheduled ActiveMQ"><a href="제조사별-장비-연동-인터페이스와-팩토리.html">
+            <strong class="t">제조사마다 다른 장비 연동</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2021.08&nbsp;– 2021.11</span>
+            <span class="sub">인터페이스와 팩토리로 나누기</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="database" aria-labelledby="cat-database">
+        <h2 id="cat-database">데이터베이스&nbsp;· 동시성</h2>
+        <p class="desc">잠금, 트랜잭션, 멱등성</p>
+        <ul class="post-rows">
+          <li data-search="다중 인스턴스에서 운영 알림 한 번만 보내기 — upsert 대입 순서와 분산 락 행 재사용 배치 서버가 여러 대이고 재기동·수동 재실행이 섞여도 같은 사건을 한 번만 알리도록, upsert 대입 순서와 행 잠금으로 첫 발생을 판정하고 ShedLock 행을 하루 표시로 재사용했습니다. 데이터베이스 · 동시성 MySQL INSERT … ON DUPLICATE KEY UPDATE 행 잠금 ShedLock REQUIRES_NEW Spring Batch Kotlin"><a href="다중-인스턴스-알림-한-번만-보내기.html">
+            <strong class="t">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.12</span>
+            <span class="sub">upsert 대입 순서와 분산 락 행 재사용</span>
+          </a></li>
+          <li data-search="미니게임 보상 지급 설계 — 서버 발급 게임과 잠금 행으로 재전송 · 동시 요청에도 한 번만 지급 서버가 게임을 발급하고 결과를 다시 계산해, 재전송 · 동시 제출 · 두 기기에서도 응모권이 한 번만 지급되게 만든 잠금 행 · 트랜잭션 분리 · 행 추가형 정책 설계와 테스트 판정력 보강을 정리했습니다. 데이터베이스 · 동시성 InnoDB SELECT … FOR UPDATE Idempotency Spring Transaction Kotlin 테스트 판정력"><a href="미니게임-보상-한-번만-지급.html">
+            <strong class="t">미니게임 보상 지급 설계</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.12</span>
+            <span class="sub">서버 발급 게임과 잠금 행으로 재전송&nbsp;· 동시 요청에도 한&nbsp;번만 지급</span>
+          </a></li>
+          <li data-search="멱등성 설계 — 보상 지급·상품권 발송·외부 API에서 중복 요청을 한 번만 처리하기 보상 지급 멱등 키, 재시도하지 않는 상품권 발송과 결과 조회 확정, 제휴사 API upsert, 본인인증 동시 요청 응답에서 같은 요청을 한 번만 처리하도록 설계한 방법을 정리했습니다. 데이터베이스 · 동시성 Idempotency Idempotency Key 원장 설계 외부 API 연동 상태 머신 Kotlin"><a href="멱등성-설계.html">
+            <strong class="t">멱등성 설계</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.05&nbsp;– 2026.12</span>
+            <span class="sub">보상 지급&#8288;·<wbr>상품권 발송&#8288;·<wbr>외부 API에서 중복 요청을 한&nbsp;번만 처리하기</span>
+          </a></li>
+          <li data-search="없는 행을 잠그면 생기는 MySQL 데드락 — 동시 첫 요청 25건 중 20건이 실패하던 문제를 고친 과정 없는 행을 FOR UPDATE로 잠그거나 빈 범위를 DELETE할 때 InnoDB가 잡는 gap lock 때문에 생긴 데드락을, 행을 먼저 만든 뒤 잠그기 · 회원 잠금 행과 READ COMMITTED · 사라진 행만 지우기로 고친 과정을 정리했습니다. 데이터베이스 · 동시성 MySQL InnoDB gap lock next-key lock 데드락 격리 수준 생성 컬럼"><a href="InnoDB-갭-락-데드락.html">
+            <strong class="t">없는 행을 잠그면 생기는 MySQL 데드락</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.08&nbsp;– 2026.11</span>
+            <span class="sub">동시 첫 요청 25건 중 20건이 실패하던 문제를 고친 과정</span>
+          </a></li>
+          <li data-search="경매 입찰 동시성 제어 — 비관적 락과 락 후 상태 재확인 마감 직전에 몰리는 경매 입찰과 세 주체가 동시에 시도하는 마감 처리를 비관적 락, NOWAIT, 락 후 상태 재확인, 원자적 UPDATE로 정리하고 실제 MySQL 동시성 테스트로 검증했습니다. 데이터베이스 · 동시성 비관적 락 SELECT … FOR UPDATE NOWAIT 낙관적 락 MySQL JPA"><a href="경매-동시성-비관적-락.html">
+            <strong class="t">경매 입찰 동시성 제어</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.08&nbsp;– 2026.09</span>
+            <span class="sub">비관적 락과 락 후 상태 재확인</span>
+          </a></li>
+          <li data-search="Spring 트랜잭션 경계와 전파 — self-invocation, REQUIRES_NEW, 커밋 후 처리 버그 정리 self-invocation, rollback-only, REQUIRES_NEW, 커밋 후 부수 효과, 외부 호출 중 커넥션 점유, Spring Batch 트랜잭션 동기화에서 실제로 겪은 트랜잭션 경계 버그와 해결 방법을 정리했습니다. 데이터베이스 · 동시성 Spring @Transactional REQUIRES_NEW rollback-only TransactionSynchronization Spring Batch"><a href="스프링-트랜잭션-경계와-전파.html">
+            <strong class="t">Spring 트랜잭션 경계와 전파</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.01&nbsp;– 2026.09</span>
+            <span class="sub">self-&#8288;invocation, REQUIRES_NEW, 커밋 후 처리 버그 정리</span>
+          </a></li>
+          <li data-search="대량 데이터 이관과 스키마 동기화 — 재실행 가능한 JDBC 배치 이관과 전제조건 확인 SQL 기존 DB를 서비스별 스키마로 이관하면서 만든 재실행 가능한 일괄 이관 도구, SUCCESS_NO_INFO(-2) 때문에 성공 건수가 0으로 집계된 버그, 마이그레이션 도구 없이 작성한 전제조건 확인 동기화 SQL, 결정적 비식별화를 정리했습니다. 데이터베이스 · 동시성 Data Migration JDBC Batch INSERT IGNORE rewriteBatchedStatements Idempotency Schema Drift De-identification"><a href="대량-데이터-이관과-스키마-동기화.html">
+            <strong class="t">대량 데이터 이관과 스키마 동기화</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.02&nbsp;– 2026.05</span>
+            <span class="sub">재실행 가능한 JDBC 배치 이관과 전제조건 확인 SQL</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="cache" aria-labelledby="cat-cache">
+        <h2 id="cat-cache">캐시&nbsp;· 성능</h2>
+        <p class="desc">캐시 적중과 응답 시간</p>
+        <ul class="post-rows">
+          <li data-search="Redis 캐시에서 값을 읽지 못하던 문제 해결 — 역직렬화 실패 2건과 목록 쿼리를 함께 고쳐 리스트 반복 조회를 1.9초에서 0.1초로 줄임 Redis cache-aside 캐시가 직렬화 왕복 불일치 2건 때문에 값을 읽지 못하던 문제와 목록 쿼리를 함께 수정해 운영 데이터 사본에서 리스트 캐시 반복 조회를 1.9초에서 0.1초로 줄이고, 남아 있던 세부 모델 단건 조회를 벌크 조회로 바꾼 기록입니다. 캐시 · 성능 Redis Cache-aside Spring Cache Jackson Negative Caching N+1"><a href="Redis-캐시-전략.html">
+            <strong class="t">Redis 캐시에서 값을 읽지 못하던 문제 해결</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.02&nbsp;– 2026.12</span>
+            <span class="sub">역직렬화 실패 2건과 목록 쿼리를 함께 고쳐 리스트 반복 조회를 1.9초에서 0.1초로 줄임</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="infra" aria-labelledby="cat-infra">
+        <h2 id="cat-infra">인프라&nbsp;· 운영</h2>
+        <p class="desc">배포, 파일 업로드, 예외 알림, 로컬 도구</p>
+        <ul class="post-rows">
+          <li data-search="여러 에이전트 세션이 함께 쓰는 PC의 Gradle 실행 큐 — 메모리 여유만큼 동시 실행, 앱 실행은 바로 AI 코딩 에이전트 세션 40여 개가 함께 사용하는 개발 PC에서 테스트 · 빌드용 Gradle 을 표 파일과 파일 잠금으로 만든 FIFO 큐로 세우고, 메모리 여유가 있을 때만 동시에 실행하며, 큐를 거치지 않은 실행은 훅으로 막았습니다. 인프라 · 운영 Gradle 파일 잠금 FIFO 큐 Claude Code 훅 메모리"><a href="여러-에이전트-세션의-Gradle-실행-큐.html">
+            <strong class="t">여러 에이전트 세션이 함께 쓰는 PC의 Gradle 실행 큐</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.12</span>
+            <span class="sub">메모리 여유만큼 동시 실행, 앱 실행은 바로</span>
+          </a></li>
+          <li data-search="S3 직접 업로드 파이프라인 — 체크섬 · 매직 넘버 검증, temp → final 복사, 롤백 시 정리 서버 경유 multipart를 presigned PUT 직접 업로드로 전환하고, 업로드 후 체크섬과 매직 넘버로 검증하고, temp에서 final로 복사하며 DB 롤백 때 복사본을 지우고, 공개로 열리던 서류 이미지는 이미지마다 서명하는 CloudFront signed URL과 3단계 배포로 비공개 전환했습니다. 인프라 · 운영 AWS S3 Presigned URL Checksum CloudFront Signed URL S3 Object Ownership AWS SDK v2 Spring"><a href="S3-직접-업로드-파이프라인.html">
+            <strong class="t">S3 직접 업로드 파이프라인</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2025.09&nbsp;– 2026.11</span>
+            <span class="sub">체크섬&nbsp;· 매직 넘버 검증, temp&nbsp;→ final 복사, 롤백 시 정리</span>
+          </a></li>
+          <li data-search="n8n 예외 알림 — 예상된 예외 필터링, 소스 위치 표시, AI 원인 분석과 수정 PR, 분산 추적 도입 APM이 없던 서비스에 n8n 웹훅으로 예외 알림을 붙여 예상된 예외는 거르고 소스 파일과 줄 번호를 표시했고, 로그 파일에만 남아 있던 버그 6건을 수정했습니다. 이어서 예외가 난 줄의 소스를 AI에 보내 원인을 분석하고 수정안은 PR로만 남겼으며, 새 플랫폼에는 분산 추적을 도입했습니다. 인프라 · 운영 n8n Spring MVC HandlerExceptionResolver Micrometer Tracing Alerting GitHub REST API Redis LLM"><a href="n8n-에러-모니터링.html">
+            <strong class="t">n8n 예외 알림</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2025.12&nbsp;– 2026.01</span>
+            <span class="sub">예상된 예외 필터링, 소스 위치 표시, AI 원인 분석과 수정 PR, 분산 추적 도입</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="security" aria-labelledby="cat-security">
+        <h2 id="cat-security">보안</h2>
+        <p class="desc">인증, 개인정보</p>
+        <ul class="post-rows">
+          <li data-search="개인정보 원장 서비스 설계 — HMAC 결정적 해시, 서비스별 응답 키, 탈퇴 3단계 생명주기 본인인증 결과를 원장 서비스 한 곳에 모으고 HMAC 가명 식별자, 서비스별 AES-GCM 응답 키, 멱등 resolve와 보상 API, 탈퇴 후 유예 · 보관 · 파기 단계를 정책에 맞게 구현했습니다. 보안 PII HMAC AES-GCM Idempotency Saga 보상 Data Retention"><a href="개인정보-생명주기-설계.html">
+            <strong class="t">개인정보 원장 서비스 설계</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2026.03&nbsp;– 2026.09</span>
+            <span class="sub">HMAC 결정적 해시, 서비스별 응답 키, 탈퇴 3단계 생명주기</span>
+          </a></li>
+          <li data-search="JWT · 세션 인증 설계 — 서명키 교체, 서브도메인 쿠키, refresh token 회전 원자화 레거시를 새 인증 서버로 이관하면서 서명키 교체와 서브도메인 쿠키 공유를 처리했고, 이후 refresh token 회전과 1회용 인증의 경쟁 조건을 Redis Lua 스크립트로 원자화했습니다. 보안 JWT Refresh Token Rotation Redis Lua Cookie PKCE Spring Security"><a href="JWT-세션-인증-설계.html">
+            <strong class="t">JWT&nbsp;· 세션 인증 설계</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2025.01&nbsp;– 2025.04</span>
+            <span class="sub">서명키 교체, 서브도메인 쿠키, refresh token 회전 원자화</span>
+          </a></li>
+        </ul>
+      </section>
+      <section class="topic-group" data-cat="network" aria-labelledby="cat-network">
+        <h2 id="cat-network">네트워크&nbsp;· IoT</h2>
+        <p class="desc">TCP 장비 연동과 프로토콜 해석</p>
+        <ul class="post-rows">
+          <li data-search="BLE 스마트 출입 — Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기 아파트 현관 BLE 출입과 함께 엘리베이터를 로비로 호출하는 백엔드를 Netty로 만들었습니다. 단지별 방화벽 주소 관리, 명령 하나에 연결 하나, 제조사별 응답 판정과 타임아웃, 재시도 정책을 정리했습니다. 네트워크 · IoT Netty TCP Kotlin Spring Boot IdleStateHandler SO_LINGER IoT"><a href="BLE-스마트-출입-Netty-TCP-엘리베이터-호출.html">
+            <strong class="t">BLE 스마트 출입</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2021.03&nbsp;– 2021.04</span>
+            <span class="sub">Netty TCP로 단지별 엘리베이터 서버에 호출 명령 보내기</span>
+          </a></li>
+          <li data-search="문서 없는 엘리베이터 제어 프로토콜 해석 — 패킷 캡처로 필드를 찾고 제조사별 인터페이스로 만들기 명령 형식 문서가 없는 엘리베이터 서버와 연동하려고, 방재실 엘리베이터 서버로 가는 명령을 Wireshark로 캡처해 호기 · 층 · 방향 필드를 찾아내고 제조사 유형별 명령 생성 인터페이스로 만든 과정입니다. 네트워크 · IoT Wireshark TCP 바이너리 프로토콜 엔디안 Netty Kotlin IoT"><a href="문서-없는-엘리베이터-제어-프로토콜-해석.html">
+            <strong class="t">문서 없는 엘리베이터 제어 프로토콜 해석</strong>
+            <span class="period"><span class="visually-hidden">작업 기간 </span>2021.03&nbsp;– 2021.04</span>
+            <span class="sub">패킷 캡처로 필드를 찾고 제조사별 인터페이스로 만들기</span>
+          </a></li>
+        </ul>
+      </section>
+      <div class="empty-state" id="empty" hidden>
+        <p class="title">맞는 글이 없습니다</p>
+        <p>검색어를 줄이거나 다른 주제를 골라 보세요.</p>
+        <button type="button" class="btn small" data-reset>검색과 주제 모두 풀기</button>
+      </div>
+    </div>
+  </div>
+</main>
+<!-- /build -->
+
+<!-- build:footer root=.. -->
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+<!-- /build -->
+</body>
+</html>

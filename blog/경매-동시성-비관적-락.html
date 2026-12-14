@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>경매 입찰 동시성 제어 · 기술 노트</title>
+<meta name="description" content="마감 직전에 몰리는 경매 입찰과 세 주체가 동시에 시도하는 마감 처리를 비관적 락, NOWAIT, 락 후 재확인, 원자적 UPDATE로 정리하고 실제 MySQL 테스트로 검증한 기록입니다.">
+<meta property="og:title" content="경매 입찰 동시성 제어">
+<meta property="og:description" content="마감 직전에 몰리는 경매 입찰과 세 주체가 동시에 시도하는 마감 처리를 비관적 락, NOWAIT, 락 후 재확인, 원자적 UPDATE로 정리하고 실제 MySQL 테스트로 검증한 기록입니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li class="is-open"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a><ul>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html">미니게임 보상 지급 설계</a></li>
+      <li><a href="멱등성-설계.html">멱등성 설계</a></li>
+      <li><a href="InnoDB-갭-락-데드락.html">없는 행을 잠그면 생기는 MySQL 데드락</a></li>
+      <li><a href="경매-동시성-비관적-락.html" aria-current="page">경매 입찰 동시성 제어</a></li>
+      <li><a href="스프링-트랜잭션-경계와-전파.html">Spring 트랜잭션 경계와 전파</a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html">대량 데이터 이관과 스키마 동기화</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성</a><span class="period"><span class="k">작업 기간</span> 2026.08&nbsp;– 2026.09</span><span class="ctx">중고차 거래 플랫폼</span></p>
+  <h1>경매 입찰 동시성 제어</h1>
+  <p class="post-sub">비관적 락과 락 후 상태 재확인</p>
+  <ul class="tags"><li>비관적 락</li><li>SELECT … FOR UPDATE</li><li>NOWAIT</li><li>낙관적 락</li><li>MySQL</li><li>JPA</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 마감 직전 입찰과 마감 처리의 동시 요청</a></li><li><a href="#핵심-개념">핵심 개념&nbsp;— 락 종류와 읽기 방식</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#검증">검증&nbsp;— 실제 MySQL 동시성 통합 테스트</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">제가 맡은 중고차 경매의 입찰과 마감 처리를 동시 요청에도 안전하게 수정하면서 찾은 원인과 해결 과정을 정리했습니다. 이 경매에서는 마감 직전에 입찰이 몰렸고, 마감 처리도 여러 주체가 동시에 시도했습니다. 동시 요청에서는 딜러당 입찰 횟수 제한이 지켜지지 않았고, 마감 처리가 겹치면 판매자 알림이 중복될 수 있었습니다. 이 구조를 비관적 락과 NOWAIT, 락을 잡은 뒤의 상태 재확인, 원자적 UPDATE로 수정했고, 실제 MySQL 동시성 테스트로 확인했습니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li class="is-open"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a><ul>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html">미니게임 보상 지급 설계</a></li>
+      <li><a href="멱등성-설계.html">멱등성 설계</a></li>
+      <li><a href="InnoDB-갭-락-데드락.html">없는 행을 잠그면 생기는 MySQL 데드락</a></li>
+      <li><a href="경매-동시성-비관적-락.html" aria-current="page">경매 입찰 동시성 제어</a></li>
+      <li><a href="스프링-트랜잭션-경계와-전파.html">Spring 트랜잭션 경계와 전파</a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html">대량 데이터 이관과 스키마 동기화</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 마감 직전 입찰과 마감 처리의 동시 요청<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>제가 맡은 서비스 중 하나는 차량 판매 경매입니다. 판매자가 차를 등록하면 검수를 거쳐 정해진 시간 동안 딜러 경매가 열리고, 딜러가 입찰한 뒤 판매자가 딜러를 선택합니다. 규칙은 3가지입니다.</p>
+  <ul>
+    <li>마감 전까지만 입찰할 수 있습니다.</li>
+    <li>한 딜러는 한 경매에 최대 3번까지 입찰할 수 있습니다.</li>
+    <li>판매자가 판매를 요청하면 경매가 닫힙니다.</li>
+  </ul>
+  <p>이 규칙은 평소에는 지켜지다가 <strong>마감 직전</strong>에 깨졌습니다. 입찰은 마감 몇 초 전에 집중됩니다. 같은 딜러가 버튼을 여러 번 누르거나 여러 기기에서 동시에 요청하면, "지금까지 몇 번 입찰했나"를 세는 조회와 INSERT 사이에 다른 요청이 끼어들 수 있습니다. 요청 4개가 모두 "아직 2번"을 읽고 INSERT하면 제한이 깨집니다.</p>
+  <p>마감 처리 쪽에도 비슷한 경쟁이 있었습니다. 이전 Java 백엔드는 제가 구축한 서비스로, 새 통합 백엔드로 이관하기 전의 백엔드입니다. 이 백엔드에서는 마감 시각이 지난 경매를 3곳에서 정리했습니다.</p>
+  <ul>
+    <li>딜러가 경매 화면에 들어올 때</li>
+    <li>판매자가 자기 화면에 들어올 때</li>
+    <li>만료 배치가 실행될 때</li>
+  </ul>
+  <p>락이 없으면 3곳이 모두 경매가 아직 진행 중이라고 읽고 각자 상태를 변경하면서 판매자에게 알림을 보냅니다. 판매자는 같은 알림을 2~3번 받습니다.</p>
+  <p>두 문제 모두 "여러 트랜잭션이 같은 행의 상태를 읽고 그 결과로 판단해 쓰는" 확인 후 실행(check-&#8288;then-&#8288;act) 경쟁입니다. 이 경쟁을 막으려고 2가지 일을 했습니다.</p>
+  <ol>
+    <li>이전 Java 백엔드에 화면 진입 시 만료 처리를 새로 추가하면서, 세 주체의 경쟁을 처음부터 막았습니다.</li>
+    <li>경매를 새 플랫폼으로 이관하면서 입찰 경로 전체의 동시성을 다시 설계했습니다.</li>
+  </ol>
+  <p>이관은 "이전 백엔드와 같은 동작"이 원칙이라, 입찰 규칙을 지키려고 테이블을 따로 추가하기는 어려웠습니다. 이관 직전에 경매 영역의 안전장치를 전부 점검했고, 입찰 횟수 제한 문제는 이때 코드를 검토하다가 찾아 실제 MySQL 테스트로 재현했습니다. DB는 MySQL(InnoDB, 기본 격리 수준 REPEATABLE READ) 하나였습니다. 모든 엔티티는 공통 기반 클래스에서 낙관적 락용 버전 컬럼을 이미 상속받고 있었습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념&nbsp;— 락 종류와 읽기 방식<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>Lost update와 check-&#8288;then-&#8288;act</h3>
+  <p>두 트랜잭션이 같은 값을 읽고 각자 계산해서 쓰면, 먼저 쓴 쪽의 변경이 사라집니다. 이런 현상을 갱신 유실(lost update)&#8288;이라고 합니다. 조회수처럼 <code class="nws">count = count + 1</code>을 애플리케이션에서 계산하는 경우가 대표적입니다.</p>
+  <p>check-then-act는 더 넓은 개념입니다. "조건을 확인하고&nbsp;→ 그 결과로 처리한다" 사이에 다른 트랜잭션이 끼어들 수 있으면, 조건이 이미 바뀐 상태에서 처리합니다.</p>
+
+  <h3>MVCC 읽기와 잠금 읽기의 차이</h3>
+  <p>InnoDB의 기본 격리 수준인 REPEATABLE READ에서 평범한 <code>SELECT</code>는 스냅샷 읽기입니다. 트랜잭션의 첫 읽기 시점 스냅샷을 보므로, 그 뒤에 다른 트랜잭션이 커밋한 변경은 보이지 않습니다.</p>
+  <p>반면 <code class="nws">SELECT ... FOR UPDATE</code>는 잠금 읽기라서 <strong>가장 최근에 커밋된 버전</strong>을 읽고, 그 행에 배타 락(X lock)&#8288;을 겁니다. 그래서 같은 트랜잭션 안에서도 락 전에 읽은 값과 락으로 읽은 값이 다를 수 있습니다.</p>
+  <p>JPA를 사용하면 여기에 1차 캐시 문제가 추가됩니다. 같은 엔티티를 락 없이 먼저 읽어 영속성 컨텍스트에 올려 두면, 나중에 잠금 쿼리를 실행해도 Hibernate는 이미 관리 중인 인스턴스를 반환하고 새 값으로 덮어쓰지 않습니다. 락은 잡혔는데 객체에는 이전 값이 남을 수 있습니다. 이 2가지 때문에 락을 잡은 뒤에 상태를 다시 확인해야 합니다.</p>
+
+  <h3>비관적 락, NOWAIT, 낙관적 락, 원자적 UPDATE</h3>
+  <p>동시성 제어 방식별 동작과 잘 맞는 상황은 아래와 같습니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>방식</th><th>동작</th><th>잘 맞는 상황</th></tr></thead>
+    <tbody>
+      <tr><td>비관적 락 <code class="nws">FOR UPDATE</code></td><td>행에 X 락을 걸고, 다른 트랜잭션은 커밋까지 기다림 (기본 대기 한도는 <code>innodb_<wbr>lock_<wbr>wait_<wbr>timeout</code>)</td><td>한 행에 경쟁이 실제로 많고, 즉시 실패보다 대기가 나은 경우</td></tr>
+      <tr><td><code class="nws">FOR UPDATE NOWAIT</code> (MySQL 8.0+)</td><td>락을 못 잡으면 기다리지 않고 즉시 에러</td><td>경쟁하는 다른 작업이 있으면 "지금은 안 됨"이 맞는 경우</td></tr>
+      <tr><td><code class="nws">FOR UPDATE SKIP LOCKED</code></td><td>잠긴 행은 건너뛰고 나머지만 반환</td><td>작업 큐에서 여러 워커가 일감을 나눠 가질 때</td></tr>
+      <tr><td>낙관적 락 <code>@Version</code></td><td>락 없이 읽고, UPDATE 시 버전이 바뀌었으면 실패</td><td>경쟁이 드물고 재시도 비용이 적은 경우</td></tr>
+      <tr><td>원자적&nbsp;/ 조건부 UPDATE</td><td><code class="nws">SET n = n + 1</code>, <code class="nws">WHERE 상태 = '대기'</code>처럼 DB 안에서 쿼리 하나로 판단과 쓰기</td><td>카운터, 한 방향으로만 가는 상태 전이</td></tr>
+    </tbody>
+  </table></div>
+  <p>JPA에서는 비관적 쓰기 락을 지정하면 <code class="nws">FOR UPDATE</code>가 됩니다. 여기에 락 대기 시간 힌트를 0으로 지정하면, MySQL 8용 방언(DB별 SQL 생성 설정)&#8288;에서 <code class="nws">FOR UPDATE NOWAIT</code>가 생성됩니다. 힌트가 실제로 SQL에 반영되는지는 방언과 버전에 따라 달라서, 테스트로 확인해 두었습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <h3>1. 잠글 행을 하나로 정한다&nbsp;— 경매 행</h3>
+  <p>입찰 횟수 제한은 "입찰 테이블에서 이 딜러의 행 수"로 판단합니다. 그런데 아직 없는 행은 잠글 수 없습니다. 그래서 판단의 기준이 되는 <strong>부모 행, 즉 경매 행</strong>을 잠그기로 했습니다. 같은 경매의 입찰과 판매 요청, 취소, 만료가 모두 이 한 행을 거치면, 그 경매의 상태 전이는 한&nbsp;번에 하나씩 일어납니다.</p>
+  <p>경로마다 락을 잡는 방식은 다르게 했습니다. 입찰은 <strong>대기하는</strong> 락을 사용합니다. 마감 직전에 몰린 딜러의 입찰이 도착 순서대로 처리되어야 하기 때문입니다.</p>
+  <p>반대로 판매 요청은 <strong>NOWAIT</strong>을 사용합니다. 입찰이 처리되는 중에 판매자가 경매를 닫으려 하면, 대기했다가 닫지 않고 바로 실패시킨 뒤 잠시 후 다시 시도하도록 했습니다(결정&nbsp;2). 두 경로가 같은 행을 잠그므로 서로 배타적입니다. 경로별 잠금 조회는 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 경매 Repository: 경로별 잠금 조회와 조회수 증가</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">경매 행 잠금 조회 — 입찰 경로
+</span><span class="ln" style="--i:2">  SELECT … FOR UPDATE
+</span><span class="ln" style="--i:2">  다른 트랜잭션이 잡고 있으면 그 트랜잭션이 끝날 때까지 기다린다
+</span><span class="ln">
+</span><span class="ln">경매 행 잠금 조회 — 판매 요청 경로
+</span><span class="ln" style="--i:2">  SELECT … FOR UPDATE NOWAIT  (JPA 락 타임아웃 힌트 0)
+</span><span class="ln" style="--i:2">  다른 트랜잭션이 잡고 있으면 기다리지 않고 즉시 실패
+</span><span class="ln">
+</span><span class="ln">조회수 증가
+</span><span class="ln" style="--i:2">  읽고-더하고-쓰기 대신 DB 안에서 한 문장으로
+</span><span class="ln" style="--i:2">  UPDATE … SET 조회수 = 조회수 + 1</span></code></pre>
+
+  <h3>2. 락 구간은 "COUNT + INSERT"만 남긴다</h3>
+  <p>비관적 락은 락을 오래 잡을수록 비용이 커집니다. 처음 구조의 입찰 트랜잭션은 다른 서비스에 딜러 권한 정보를 요청하고, 알림 수신자를 조회하고, 알림까지 발송했습니다. 락을 잡은 채 네트워크 응답을 기다리는 구조였습니다.</p>
+  <p>원격 호출은 모두 <strong>락 앞</strong>으로 이동하고, 알림 발송은 커밋 뒤로 분리했습니다. 그 결과 락 구간에는 "이 딜러의 입찰 수 세기 + INSERT"만 남았습니다. 커밋 뒤에 발송하므로 롤백된 입찰에는 알림이 발송되지 않습니다.</p>
+  <p>락 순서도 고정했습니다. 입찰과 판매 요청 모두 매물 상태를 함께 변경하는데, 한쪽은 경매&nbsp;→ 매물, 다른 쪽은 매물&nbsp;→ 경매 순서로 잠그면 데드락이 생깁니다. 두 경로 모두 <strong>경매&nbsp;→ 매물</strong> 순서로 잠그도록 맞췄습니다. 변경한 입찰 처리는 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 입찰 처리: 락 앞 준비, 락 안 재판정, 커밋 뒤 알림</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">락 앞에서
+</span><span class="ln" style="--i:2">  다른 서비스에서 딜러 정보 조회 (원격 호출은 락보다 먼저)
+</span><span class="ln" style="--i:2">  락 없이 사전 검사 — 빠른 실패용, 판단 근거로 쓰지 않음
+</span><span class="ln">트랜잭션 시작
+</span><span class="ln" style="--i:2">  ① 경매 행을 잠금 조회
+</span><span class="ln" style="--i:2">  ② 매물 행을 잠금 조회 — 항상 경매 → 매물 순서
+</span><span class="ln" style="--i:2">  ③ 잠근 뒤 최신 커밋 값으로 다시 판단
+</span><span class="ln" style="--i:4">    마감이 지났거나 매물이 판매 중이 아니면 → 오류
+</span><span class="ln" style="--i:4">    이 딜러의 입찰 수를 잠금 읽기로 센다
+</span><span class="ln" style="--i:4">    제한 횟수에 도달했으면 → 횟수 초과 오류
+</span><span class="ln" style="--i:2">  입찰 기록 추가
+</span><span class="ln" style="--i:2">  입찰 이벤트 발행
+</span><span class="ln">커밋
+</span><span class="ln">커밋이 끝난 뒤 → 알림 발송 (AFTER_COMMIT 리스너)</span></code></pre>
+  <div class="callout"><span class="label">설계 포인트</span><p>락 앞의 사전 검사는 실패를 빨리 응답하는 용도이고, 판단 근거로 사용하지 않습니다. 마감 여부와 경매 상태, 매물 상태, 입찰 수는 락을 잡은 뒤의 최신 값으로 다시 확인합니다. 여기서 주의할 점이 2가지 있었고, 둘 다 실제 MySQL 테스트에서 재현한 뒤 수정했습니다(사례&nbsp;1&nbsp;· 2).</p>
+  <ol>
+    <li>락 전에 같은 엔티티를 읽어 영속성 컨텍스트에 올려 두었다면, 잠금 쿼리를 실행해도 Hibernate는 옛 인스턴스를 반환합니다. 그래서 잠금 조회 뒤에 엔티티를 잠금 모드로 다시 읽는 <code>refresh</code>로 <strong>잠금 읽기</strong>를 한&nbsp;번 더 했습니다. 이미 잡은 행이라 추가 대기는 없습니다. 잠금 모드 없이 호출하는 <code>refresh</code>는 평범한 SELECT라, REPEATABLE READ 스냅샷을 다시 읽을 뿐입니다.</li>
+    <li>입찰 수를 세는 쿼리도 잠금 읽기여야 합니다. 일반 SELECT는 경매 행을 잠근 뒤에도 트랜잭션 첫 읽기 시점의 스냅샷을 봅니다. 그래서 락을 기다리는 동안 커밋된 다른 요청의 입찰이 보이지 않습니다.</li>
+  </ol></div>
+
+  <h3>3. 마감 처리 경쟁&nbsp;— 락을 먼저 잡은 트랜잭션만 상태 전이, 알림은 커밋 뒤</h3>
+  <p>이전 Java 백엔드의 마감 경쟁도 같은 원리로 해결했습니다. 딜러 화면과 판매자 화면, 배치 3곳이 모두 같은 "만료 동기화" 메서드를 호출하도록 했습니다. 그 메서드는 경매 행을 잠근 뒤 <strong>아직 전이가 필요한지</strong>를 다시 확인합니다. 락을 기다리는 동안 다른 주체가 이미 상태를 변경했다면 아무것도 하지 않고 끝냅니다.</p>
+  <p>그래서 상태 전이와 알림은 락을 먼저 잡은 한&nbsp;곳만 합니다. 세 주체가 같은 시각에 들어왔을 때의 순서는 아래와 같습니다.</p>
+  <div class="diagram"><pre tabindex="0" class="art">
+시각 T(마감)
+  딜러 화면 · 판매자 화면 · 만료 배치
+  │
+  ▼
+  SELECT ... FOR UPDATE (경매 행)
+  ├─ 1등: 상태 = 진행 중 → 유찰/딜러 선택으로 전이 → 커밋 → 알림 1회
+  ├─ 2등: (대기 후) 상태 = 이미 전이됨 → no-op
+  └─ 3등: (대기 후) 상태 = 이미 전이됨 → no-op
+</pre></div>
+  <p>공용 만료 동기화 메서드의 흐름은 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 만료 동기화: 락을 먼저 잡은 트랜잭션만 전이하고 알림</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">트랜잭션 시작
+</span><span class="ln" style="--i:2">  경매 행을 잠금 조회 (SELECT … FOR UPDATE)
+</span><span class="ln" style="--i:2">  전이가 더 필요 없으면 → 아무것도 하지 않고 종료
+</span><span class="ln" style="--i:4">    (락을 기다리는 동안 다른 주체가 이미 전이시켰을 수 있다)
+</span><span class="ln" style="--i:2">  경매 종류와 입찰 유무에 따라 전이
+</span><span class="ln" style="--i:4">    직영 경매 → 일반 경매로 전환, 마감 시각을 미래로 다시 계산
+</span><span class="ln" style="--i:6">      (판매자 알림 없음)
+</span><span class="ln" style="--i:4">    입찰 있음 → 딜러 선택 단계
+</span><span class="ln" style="--i:4">    입찰 없음 → 유찰
+</span><span class="ln" style="--i:2">  판매자 알림 메시지를 트랜잭션 안에서 조립
+</span><span class="ln">커밋
+</span><span class="ln">커밋이 끝난 뒤 → 판매자 알림 1회 발송 (이긴 트랜잭션만, 실패는 로그만)</span></code></pre>
+  <p>여기에는 2가지 판단이 들어 있습니다.</p>
+  <ol>
+    <li>알림 발송이 실패해도 상태 전이는 롤백되지 않아야 합니다. 전이가 롤백되면 그 경매는 만료되지 않은 상태로 남습니다. 그래서 발송은 커밋 뒤에 하고, 실패는 로그로 남깁니다.</li>
+    <li>메시지 내용은 <strong>트랜잭션 안에서</strong> 미리 만들어 둡니다. 커밋 뒤에 다시 조회하면, 그 사이 매물이 취소되는 등 다른 데이터가 보일 수 있기 때문입니다.</li>
+  </ol>
+  <p>이후 플랫폼 직영 딜러만 24시간 먼저 입찰하는 "직영 경매" 등급이 추가되면서 만료 규칙이 하나 늘었습니다. 직영 경매가 마감되면 일반 경매로 넘어가는데, 이때 경매는 진행 중인 상태로 두고 마감 시각만 미래로 다시 계산합니다. 배치를 기준으로 두고, 화면 진입 경로는 같은 결과를 먼저 보여 주기만 합니다. 마감 시각이 미래로 변경됐기 때문에 다음 배치가 같은 경매를 다시 조회하지 않고, 배치와 API가 같은 경매를 두&nbsp;번 전환하지 않습니다.</p>
+
+  <h3>4. 조회수&nbsp;— 락 대신 원자적 UPDATE</h3>
+  <p>마감 직전에 경매 상세 화면 진입이 몰리면, 조회수를 읽어서 1을 더한 값을 저장하는 방식에서는 증가분이 유실됩니다. 그렇다고 조회수 때문에 경매 행을 잠그면 입찰이 그 락을 기다립니다. 그래서 조회수는 <code>UPDATE ... SET 조회수 = 조회수 + 1</code> 쿼리 하나로 변경했습니다. InnoDB는 이 UPDATE 동안 그 행에 짧게 X 락을 걸고, 최신 값에 1을 더합니다. 유실이 없고 락 구간도 쿼리 하나로 끝납니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="검증">검증&nbsp;— 실제 MySQL 동시성 통합 테스트<a class="self" href="#검증" aria-label="이 절의 주소"></a></h2>
+  <p>락 관련 코드는 단위 테스트나 메모리 DB(H2)&#8288;로는 검증하기 어렵습니다. H2는 InnoDB의 gap lock도, MySQL 8의 <code>NOWAIT</code> 문법도 그대로 재현하지 않습니다. 그래서 로컬 MySQL에 실제로 연결하는 동시성 통합 테스트를 따로 작성했습니다. 시나리오는 4가지였습니다.</p>
+  <ol>
+    <li>서로 다른 딜러&nbsp;8명이 동시에 입찰&nbsp;→ 8건 모두 성공 (락이 정상 입찰을 막지 않고 순서대로 처리하는지)</li>
+    <li>같은 딜러가 동시에 4번 입찰&nbsp;→ 정확히 3건만 저장, 나머지는 횟수 초과 오류</li>
+    <li>입찰 트랜잭션이 커밋 전(경매 행 락 보유 중)&#8288;일 때 판매 요청&nbsp;→ 기다리지 않고 5초 기준 안에 실패</li>
+    <li>판매 요청이 먼저 낙찰을 확정하고 커밋&nbsp;→ 기다리던 입찰은 락 뒤 재판정에서 거부</li>
+  </ol>
+  <p>입찰이 처리되는 중인 상태는, INSERT 뒤&nbsp;· 커밋 전에 호출되는 이벤트 발행 시점에 테스트 쪽에서 잠시 멈춰 두는 방식으로 만들었습니다.</p>
+  <p>판매 요청 경로가 실제로 <code>NOWAIT</code>가 붙은 SQL을 실행하는지는 별도의 락 동작 테스트로 확인했습니다. 다른 DB 커넥션에서 경매 행을 <code class="nws">FOR UPDATE</code>로 잡아 둔 채, NOWAIT 조회는 즉시 실패하고 대기형 조회는 락이 풀린 뒤 성공하는지 확인합니다. 힌트 이름 오타나 방언 변경으로 NOWAIT가 빠져도 기능이 조금 느려질 뿐이라, 다른 테스트는 모두 통과하기 때문입니다.</p>
+  <p>마지막으로 24개 스레드가 같은 경매에 입찰과 상태 변경을 섞어 15회 보내는 부하 테스트에서, 데드락(MySQL 1213)&#8288;이 0건인지 확인했습니다. 잠금 순서를 일부러 뒤집으면 이 테스트가 데드락을 실제로 잡아내는 것도 확인했습니다. 같은 딜러의 동시 입찰 테스트는 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 동시성 통합 테스트: 같은 딜러가 동시에 4번 입찰</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">준비
+</span><span class="ln" style="--i:2">  출발 신호용 래치 하나 (CountDownLatch)
+</span><span class="ln" style="--i:2">  스레드 4개가 각자 래치를 기다렸다가 같은 딜러로 입찰 요청
+</span><span class="ln">래치를 열어 네 요청을 같은 순간에 출발시킨다
+</span><span class="ln">결과 확인
+</span><span class="ln" style="--i:2">  성공은 정확히 3건
+</span><span class="ln" style="--i:2">  실패는 모두 횟수 초과 오류 (데드락 · 타임아웃이 아님)
+</span><span class="ln" style="--i:2">  DB에 남은 이 딜러의 입찰도 3건</span></code></pre>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>결정은 3가지였습니다.</p>
+  <ol>
+    <li>무엇을 어떤 락으로 잠글지</li>
+    <li>같은 행을 두고 경쟁하는 두 경로 중 어느 쪽이 기다리고 어느 쪽이 바로 실패할지</li>
+    <li>락 구간 밖으로 무엇을 옮길지</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 부모인 경매 행을 비관적 락으로 잠그고, 락 안에서 다시 판단한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>입찰은 마감 몇 초 전에 <strong>한 경매 행</strong>으로 몰리고, 횟수 제한은 입찰 테이블의 행 수로 판단했습니다. 판매 요청&nbsp;· 취소&nbsp;· 만료도 같은 경매 행을 조회하고 수정합니다. 이관 중이라 입찰 규칙만을 위한 테이블을 추가하기 어려웠고, DB는 MySQL InnoDB 하나였습니다.</dd>
+      <dt class="key">선택</dt><dd>경매 행을 <code class="nws">SELECT ... FOR UPDATE</code>로 잠그고, 잠근 뒤 읽은 값으로 마감&nbsp;· 경매 상태&nbsp;· 매물 상태&nbsp;· 입찰 수를 다시 판정합니다. 여러 행을 잠글 때는 항상 <strong>경매&nbsp;→ 매물&nbsp;→ 입찰</strong> 순서를 지킵니다.</dd>
+      <dt class="key">근거</dt><dd>경매 행은 만료 처리와 상세 진입이 이미 잠그던 행이라, 입찰도 같은 행을 잠그면 새 테이블이나 Redis 없이 그 경매의 상태 전이가 순서대로 처리됩니다. 실제 MySQL 테스트에서 같은 딜러의 동시 입찰 4건 중 정확히 3건만 저장됐습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>낙관적 락 <code>@Version</code></strong>&nbsp;— 입찰은 경매 행을 수정하지 않고 입찰 행을 INSERT해서, 경매 행의 버전이 바뀌지 않아 경쟁을 감지하지 못함</li>
+        <li><strong>딜러별 카운터 행 + 조건부 UPDATE</strong>&nbsp;— 락 구간은 가장 짧지만 이관 중에 새 테이블이 필요했고, 마감&nbsp;· 판매 요청과의 순서는 따로 처리해야 함</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>같은 경매의 입찰은 하나씩 처리되므로, 경매 하나가 처리할 수 있는 입찰 수가 락 구간 길이에 달려 있습니다. 락 대기가 타임아웃되면 오류 대신 잠시 후 다시 시도하라는 안내를 응답하도록 변경해 두었습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>락 대기 시간이 응답 시간에 드러날 만큼 입찰이 몰리면 카운터 행 + 조건부 UPDATE로 전환하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 입찰은 기다리고, 판매 요청은 NOWAIT로 바로 실패한다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>판매 요청은 판매자가 입찰 목록을 보고 누르는 버튼이고, 누르면 경매가 닫히고 낙찰가가 정해집니다. 같은 순간 딜러의 입찰이 같은 경매 행을 잡고 있을 수 있습니다.</dd>
+      <dt class="key">선택</dt><dd>입찰은 기다리는 <code class="nws">FOR UPDATE</code>, 판매 요청은 <code class="nws">FOR UPDATE NOWAIT</code>로 잠급니다. NOWAIT가 실패하면 딜러가 입찰하는 중이라고 안내하고, 판매자가 갱신된 입찰을 보고 다시 선택하도록 합니다.</dd>
+      <dt class="key">근거</dt><dd>판매 요청이 기다렸다가 성공하면, <strong>판매자가 보지 못한 입찰</strong>이 있는데도 낙찰이 확정됩니다. 입찰 쪽 락 구간은 "횟수 SELECT + INSERT"뿐이라 입찰끼리는 기다려도 짧습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>둘 다 기다림</strong>&nbsp;— 판매자가 본 입찰과 낙찰이 확정되는 시점의 입찰이 달라질 수 있음</li>
+        <li><strong>둘 다 NOWAIT</strong>&nbsp;— 마감 직전에 몰린 딜러 대부분이 즉시 실패를 받고, 다시 누를 시간이 없음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>MySQL 8 이상이 전제입니다. 힌트를 지원하지 않는 환경에서는 Hibernate가 힌트를 <strong>오류 없이 무시</strong>하고 기다리는 <code class="nws">FOR UPDATE</code>를 실행합니다. 이때도 락 뒤 재판정으로 정합성은 지켜지지만 안내 문구는 표시되지 않습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>지금은 로컬 MySQL이 없으면 건너뛰는 락 동작 테스트를 CI에서 항상 실행하려고 합니다. DB 버전이나 방언이 바뀌어 NOWAIT가 빠져도 다른 테스트는 모두 통과하기 때문입니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 원격 호출은 락 앞으로, 알림은 커밋 뒤로 (아웃박스는 두지 않음)</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>처음 구조의 입찰 트랜잭션은 락을 잡은 채 다른 서비스에 딜러 권한을 요청하고 알림까지 발송했습니다. 비관적 락은 커밋까지 유지되므로, 락을 잡은 뒤의 모든 처리가 곧 다른 딜러의 대기 시간이 됩니다.</dd>
+      <dt class="key">선택</dt><dd>원격 호출은 모두 락 앞에서 끝냅니다. 메시지는 트랜잭션 안에서 조립하고, 발송은 커밋 뒤에 실행되는 이벤트 리스너에서 합니다. 발송 실패는 로그만 남기고 예외를 전파하지 않습니다.</dd>
+      <dt class="key">근거</dt><dd>락 구간이 "횟수 SELECT + INSERT"로 줄었고, 롤백된 입찰이나 아무것도 바꾸지 않고 끝난 만료 처리는 알림을 보내지 않습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>트랜잭션 안에서 발송</strong>&nbsp;— 롤백되면 잘못된 알림이 나가고, 락을 잡은 채 네트워크 응답을 기다림</li>
+        <li><strong>Transactional Outbox</strong>&nbsp;— 유실은 없지만, 아웃박스 테이블&nbsp;· 발행기&nbsp;· 멱등 처리 비용이 안내용 알림이 가끔 누락되는 손해보다 크다고 판단함</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>커밋 직후 발송 전에 프로세스가 비정상 종료되면 알림이 유실됩니다. 새 플랫폼에서 커밋 뒤로 분리한 것은 입찰 알림뿐이고, 경매 행 락 경합이 없는 다른 알림은 기존처럼 트랜잭션 안에서 발송합니다.</dd>
+      <dt>다시 선택한다면</dt><dd>알림이 반드시 전달돼야 하는 메시지가 되면 아웃박스로 전환하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 경매를 새 플랫폼으로 이관하기 전 안전장치를 점검하던 중, 딜러당 3회 입찰 제한이 동시 요청에서 지켜지지 않음</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>경매를 새 통합 백엔드로 이관하기 직전에 경매 영역의 안전장치를 전부 점검하고 있었습니다. 이관은 이전 백엔드와 같은 동작이 원칙이라, 입찰 규칙을 지키려고 테이블을 따로 추가하기는 어려웠습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>같은 딜러가 같은 경매에 동시에 4번 입찰하면 4건이 모두 저장될 수 있었습니다. 코드를 검토하다가 발견했고, 실제 MySQL에서 4개 스레드를 동시에 실행하면 재현됐습니다.</dd>
+      <dt class="key">원인</dt><dd>입찰 수를 세는 조회와 INSERT 사이에 잠금이 없어서, 요청 4개가 모두 아직 2건이라고 읽었습니다. 경매 행을 잠근 뒤에도 <strong>일반 SELECT</strong>로 세면, 락을 기다리는 동안 앞 요청이 커밋한 입찰이 REPEATABLE READ 스냅샷에 보이지 않았습니다. 입찰 수를 일반 SELECT로 세는 변형을 실제 DB 테스트로 실행해 제한이 지켜지지 않는 것을 확인했습니다.</dd>
+      <dt class="key">해결</dt><dd>경매 행을 잠그고, 그 안에서 입찰 수를 <strong>잠금 읽기</strong>로 센 뒤 INSERT합니다. 마감 시각도 락 뒤에 다시 확인합니다. 수정 후 실제 DB 테스트에서 4건 중 정확히 3건만 저장되고 나머지는 횟수 초과 오류로 끝났고, 서로 다른 딜러&nbsp;8명의 동시 입찰은 모두 성공했습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>횟수 판정용 조회 메서드를 따로 두고, 제한 판정에는 잠금 읽기 메서드만 사용한다고 인터페이스 주석에 명시했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 이관할 입찰 경로를 실제 DB 테스트로 확인하던 중, 락을 얻은 뒤에도 이전 값으로 판단해 닫힌 경매에 입찰이 저장됨</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>새 플랫폼으로 이관 중인 입찰 경로에 경매 행 잠금을 넣은 뒤, 판매 요청과 입찰이 겹치는 경우를 실제 MySQL 동시성 테스트로 확인하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>판매 요청이 먼저 경매 행을 잠그고 낙찰을 확정해 커밋했는데, 그동안 락을 기다리던 입찰이 락을 얻은 뒤 경매가 아직 진행 중이라고 판단해 그대로 저장됐습니다. 이관 중인 새 플랫폼의 경로라 운영 데이터는 없었습니다.</dd>
+      <dt class="key">원인</dt><dd>입찰 경로가 마감 검사에서 경매 엔티티를 이미 읽어 두어서, 잠금 쿼리 뒤에도 영속성 컨텍스트의 옛 인스턴스가 반환됐습니다. 잠금 모드 없이 호출하는 <code>refresh</code>도 평범한 SELECT라 같은 스냅샷을 다시 읽을 뿐이었습니다.</dd>
+      <dt class="key">해결</dt><dd>잠금 조회 바로 뒤에 잠금 모드를 지정한 <code>refresh</code>로 <strong>잠금 읽기</strong>를 한&nbsp;번 더 해, 최신 커밋 값으로 엔티티를 덮어썼습니다. 이미 잡은 행이라 추가 대기는 없습니다. 판매 요청이 먼저 낙찰을 확정하면 기다리던 입찰이 거부되는지 보는 실제 DB 테스트가 수정 전에는 실패하고, 수정 후에는 통과합니다.</dd>
+      <dt class="key">재발 방지</dt><dd>refresh 순서와 이유를 잠금 조회 코드의 주석에 남겼고, 판단에는 잠금 읽기로 얻은 값만 사용합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 판매 요청 경로를 실제 DB 테스트로 확인하던 중, 이미 취소된 매물에 낙찰 기록이 생길 수 있음</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>같은 이관에서 판매 요청이 관리자 취소&nbsp;· 만료와 겹치는 경우를 실제 DB 테스트로 확인하고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>관리자 취소나 만료로 매물이 닫히는 순간 판매 요청이 들어오면, 이미 취소된 매물에 낙찰 기록이 만들어졌습니다. 실제 DB 테스트로 재현했고, 운영 데이터는 없었습니다.</dd>
+      <dt class="key">원인</dt><dd>경매 상태는 락 뒤에 다시 확인했지만, 매물 상태는 <strong>락 전 일반 조회</strong>로만 확인해 직전에 커밋된 취소를 보지 못했습니다. 매물만 닫히고 경매는 진행 중인 상태가 실제로 있어서, 경매 상태만으로는 막을 수 없었습니다.</dd>
+      <dt class="key">해결</dt><dd>경매 다음에 매물 행도 잠그고(경매&nbsp;→ 매물 순서), 매물 상태와 딜러 선택 기한을 잠근 값으로 다시 판정합니다. 별도 커넥션으로 매물 취소를 커밋하는 실제 DB 테스트를 추가했고, 수정 후 판매 요청은 잠근 매물 상태를 보고 거절됩니다.</dd>
+      <dt class="key">재발 방지</dt><dd>잠금 순서를 모든 경로에서 고정했습니다. 순서를 일부러 뒤집으면 부하 테스트가 데드락을 잡아내는지도 확인해, 순서가 깨지면 테스트로 알 수 있게 했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>락을 잡은 뒤에는 판단에 사용하는 값을 모두 다시 읽어야 했습니다.</summary><p>입찰은 경매 행 락을 얻었지만, 영속성 컨텍스트에 남은 옛 엔티티로 판단해 닫힌 경매에 저장됐습니다. 판매 요청은 경매 상태는 다시 확인했지만 매물 상태를 다시 확인하지 않아서, 취소된 매물에 낙찰 기록이 생길 수 있었습니다. 둘 다 락은 제대로 잡혀 있었고, 락 뒤에 다시 읽지 않은 값이 문제였습니다.</p></details>
+    <details><summary>동시성 수정은 실제 DB 엔진에서 확인합니다.</summary><p>사례&nbsp;1~3은 모두 실제 MySQL 테스트에서만 재현됐고, H2는 InnoDB의 잠금 읽기와 <code>NOWAIT</code>를 그대로 재현하지 않습니다. NOWAIT 힌트가 빠져도 다른 테스트는 통과하므로, 걸린 시간으로 판정하는 테스트로 따로 고정했습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://dev.mysql.com/doc/refman/8.0/en/innodb-consistent-read.html">MySQL 8.0 Reference Manual&nbsp;— Consistent Nonlocking Reads</a>&nbsp;— REPEATABLE READ의 일반 <code>SELECT</code>가 트랜잭션 첫 읽기 시점의 스냅샷을 읽는다는 동작을 확인했습니다.</li>
+    <li><a href="https://dev.mysql.com/doc/refman/8.0/en/innodb-locking-reads.html">MySQL 8.0 Reference Manual&nbsp;— Locking Reads</a>&nbsp;— <code class="nws">SELECT ... FOR UPDATE</code>가 최신 커밋 버전을 읽고 읽은 행에 배타 락을 건다는 동작을 확인했습니다.</li>
+    <li><a href="https://docs.hibernate.org/orm/6.6/userguide/html_single/#locking-jpa-query-hints">Hibernate ORM 6.6 User Guide&nbsp;— Jakarta Persistence locking query hints</a>&nbsp;— <code>jakarta.<wbr>persistence.<wbr>lock.<wbr>timeout</code> 힌트가 락 획득 대기 시간(밀리초)&#8288;을 정한다는 정의를 확인했습니다.</li>
+    <li><a href="https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html">Jakarta Persistence 3.1 API&nbsp;— EntityManager</a>&nbsp;— <code>refresh(entity, lockMode)</code>가 DB에서 상태를 다시 읽으면서 지정한 잠금 모드를 건다는 정의를 확인했습니다.</li>
+    <li><a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html">Spring Framework Reference&nbsp;— Transaction-&#8288;bound Events</a>&nbsp;— <code>AFTER_COMMIT</code> 단계의 <code>@TransactionalEventListener</code>는 트랜잭션이 커밋된 뒤에만 실행된다는 동작을 확인했습니다.</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html"><span class="t">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기&nbsp;— upsert 대입 순서와 분산 락 행 재사용</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 MySQL</span></a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html"><span class="t">미니게임 보상 지급 설계&nbsp;— 서버 발급 게임과 잠금 행으로 재전송&nbsp;· 동시 요청에도 한&nbsp;번만 지급</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 SELECT … FOR UPDATE</span></a></li>
+      <li><a href="AI-쓰기-작업-사람-승인-설계.html"><span class="t">AI가 데이터를 만들거나 고치는 작업의 사람 승인 설계&nbsp;— 제안과 실행 분리, 단일 실행 경로, 대화 승인 제한</span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.09&nbsp;– 2026.11&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 SELECT … FOR UPDATE, 낙관적 락</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="InnoDB-갭-락-데드락.html"><span class="dir">← 이전 글</span><strong>없는 행을 잠그면 생기는 MySQL 데드락</strong></a><a class="next" href="스프링-트랜잭션-경계와-전파.html"><span class="dir">다음 글 →</span><strong>Spring 트랜잭션 경계와 전파</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a><a href="../projects/v2-backend-car-selling.html">이 글과 이어지는 프로젝트 →</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#검증">검증</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

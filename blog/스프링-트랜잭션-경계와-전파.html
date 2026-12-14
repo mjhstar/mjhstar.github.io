@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spring 트랜잭션 경계와 전파 · 기술 노트</title>
+<meta name="description" content="self-invocation, REQUIRES_NEW, rollback-only, 커밋 후 부수 효과, 외부 호출과 커넥션, Spring Batch 트랜잭션 동기화까지 실제로 겪은 트랜잭션 경계 버그와 해결을 정리합니다.">
+<meta property="og:title" content="Spring 트랜잭션 경계와 전파">
+<meta property="og:description" content="self-invocation, REQUIRES_NEW, rollback-only, 커밋 후 부수 효과, 외부 호출과 커넥션, Spring Batch 트랜잭션 동기화까지 실제로 겪은 트랜잭션 경계 버그와 해결을 정리합니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li class="is-open"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a><ul>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html">미니게임 보상 지급 설계</a></li>
+      <li><a href="멱등성-설계.html">멱등성 설계</a></li>
+      <li><a href="InnoDB-갭-락-데드락.html">없는 행을 잠그면 생기는 MySQL 데드락</a></li>
+      <li><a href="경매-동시성-비관적-락.html">경매 입찰 동시성 제어</a></li>
+      <li><a href="스프링-트랜잭션-경계와-전파.html" aria-current="page">Spring 트랜잭션 경계와 전파</a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html">대량 데이터 이관과 스키마 동기화</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성</a><span class="period"><span class="k">작업 기간</span> 2026.01&nbsp;– 2026.09</span><span class="ctx">중고차 거래 플랫폼</span></p>
+  <h1>Spring 트랜잭션 경계와 전파</h1>
+  <p class="post-sub">self-&#8288;invocation, REQUIRES_NEW, 커밋 후 처리 버그 정리</p>
+  <ul class="tags"><li>Spring</li><li>@Transactional</li><li>REQUIRES_NEW</li><li>rollback-&#8288;only</li><li>TransactionSynchronization</li><li>Spring Batch</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 트랜잭션 경계에서 발생한 버그들</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">Spring 백엔드를 운영하고 새 플랫폼으로 이관하면서 겪은 트랜잭션 경계 문제와 해결 과정을 정리했습니다. 트랜잭션은 애너테이션 한 줄로 선언하지만, 경계를 어디에 둘지는 따로 설계해야 합니다. 겪은 문제는 아래와 같았습니다.</p>
+  <ul>
+    <li>프록시를 우회한 호출 때문에 변경이 예외 없이 저장되지 않은 일</li>
+    <li>롤백되는 트랜잭션 안에 실패 기록을 남겨서 재시도 횟수가 계속 0이던 일</li>
+    <li>외부 API를 기다리는 동안 DB 커넥션을 잡고 있던 일</li>
+  </ul>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a></li>
+    <li class="is-open"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a><ul>
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기</a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html">미니게임 보상 지급 설계</a></li>
+      <li><a href="멱등성-설계.html">멱등성 설계</a></li>
+      <li><a href="InnoDB-갭-락-데드락.html">없는 행을 잠그면 생기는 MySQL 데드락</a></li>
+      <li><a href="경매-동시성-비관적-락.html">경매 입찰 동시성 제어</a></li>
+      <li><a href="스프링-트랜잭션-경계와-전파.html" aria-current="page">Spring 트랜잭션 경계와 전파</a></li>
+      <li><a href="대량-데이터-이관과-스키마-동기화.html">대량 데이터 이관과 스키마 동기화</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 트랜잭션 경계에서 발생한 버그들<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>저는 중고차 거래 플랫폼에서 처음부터 구축한 Java 백엔드를 운영하며 서비스를 분리했습니다. 그 뒤에는 새 Kotlin 플랫폼으로 도메인을 이관했습니다. 경매와 정산, 회원 탈퇴, 메시징, 상품권 발송처럼 돈이나 상태가 걸린 기능이 많았습니다.</p>
+  <p>이 기간에 겪은 까다로운 버그 상당수는 SQL이나 로직보다 <strong>트랜잭션 경계</strong>에서 나왔습니다.</p>
+  <ul>
+    <li>쓰기 메서드에 <code>@Transactional</code>을 붙였는데 변경이 저장되지 않았습니다.</li>
+    <li>실패 횟수를 증가시키는 코드가 있는데 횟수가 계속 0이었습니다.</li>
+    <li>"99건 성공"이라고 응답하는데 DB에는 아무것도 남지 않을 수 있는 구조가 있었습니다.</li>
+    <li>외부 API가 느려지자 관계없는 API에서도 커넥션 풀 고갈 경고가 발생했습니다.</li>
+  </ul>
+  <p>증상은 각각 달랐지만 원인을 찾을 때 확인한 것은 같았습니다.</p>
+  <ol>
+    <li>이 코드는 어느 트랜잭션 안에서 실행되는가.</li>
+    <li>그 트랜잭션은 언제 커밋되거나 롤백되는가.</li>
+    <li>그동안 어떤 커넥션과 락을 잡고 있는가.</li>
+  </ol>
+  <p>이전 백엔드는 제가 구축한 Spring Boot 기반 Java 백엔드입니다. 새 플랫폼은 Spring Boot와 Kotlin, JPA로 만들었고 DB는 MySQL입니다. 새 플랫폼은 요청이 끝날 때까지 DB 세션을 열어 두는 설정(<code>open-&#8288;in-&#8288;view</code>)&#8288;을 비활성화한 상태로 운영했습니다. 이관할 때는 "이전 백엔드와 같은 동작"을 원칙으로 삼았습니다. 아래 사례 대부분은 이관 작업이나 이관 직전 점검, 운영 경고에서 발견했습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>@Transactional은 프록시가 처리한다</h3>
+  <p>Spring의 선언적 트랜잭션은 프록시로 동작합니다. 빈을 주입받으면 실제 객체가 아니라 프록시를 받고, 프록시가 메서드 호출 앞뒤로 트랜잭션을 시작하고 커밋하거나 롤백합니다.</p>
+  <p>그래서 같은 클래스 안에서 자기 메서드를 직접 호출하면 프록시를 거치지 않아, 그 메서드의 <code>@Transactional</code>은 <strong>아무 효과가 없습니다</strong>. 이를 self-&#8288;invocation(자기 호출) 문제라고 합니다. private 메서드에 붙인 애너테이션도 같은 이유로 무시됩니다.</p>
+
+  <h3>전파 속성</h3>
+  <p>바깥 트랜잭션이 있을 때 전파 속성별 동작은 아래와 같습니다.</p>
+  <div class="table-wrap" tabindex="0"><table>
+    <thead><tr><th>전파</th><th>바깥 트랜잭션이 있을 때</th><th>쓰임</th></tr></thead>
+    <tbody>
+      <tr><td><code>REQUIRED</code> (기본)</td><td>바깥 트랜잭션에 참여. 같은 커넥션, 함께 커밋&#8288;·<wbr>롤백</td><td>대부분의 비즈니스 로직</td></tr>
+      <tr><td><code>REQUIRES_NEW</code></td><td>바깥을 일시 중단하고 <strong>새 커넥션</strong>으로 독립 트랜잭션</td><td>바깥이 롤백돼도 남아야 하는 기록</td></tr>
+      <tr><td><code>NOT_SUPPORTED</code></td><td>바깥을 중단하고 트랜잭션 없이 실행</td><td>느린 외부 호출 구간</td></tr>
+      <tr><td><code>MANDATORY</code>&nbsp;/ <code>NEVER</code></td><td>있어야 함&nbsp;/ 없어야 함 (아니면 예외)</td><td>경계를 강제하는 안전장치</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>rollback-&#8288;only&nbsp;— 잡은 예외로도 공유 트랜잭션이 롤백되는 이유</h3>
+  <p><code>REQUIRED</code>로 참여한 안쪽 메서드에서 런타임 예외가 프록시 밖으로 나가면, Spring은 공유 트랜잭션 전체에 <strong>rollback-&#8288;only 표시</strong>를 합니다. 바깥에서 그 예외를 잡아도 표시는 남습니다. 그래서 바깥 메서드가 정상 종료해 커밋을 시도하는 순간 <code>UnexpectedRollbackException</code>이 납니다.</p>
+  <p>Spring Data의 <code>saveAndFlush</code>도 그 자체가 트랜잭션 프록시입니다. 그래서 바깥 <code>@Transactional</code> 안에서 유니크 제약 위반을 잡아 처리하려 하면 같은 문제가 생깁니다. rollback-only로 표시된 트랜잭션 안에서 "실패했다"는 기록을 남기면, 그 기록도 함께 롤백됩니다.</p>
+
+  <h3>트랜잭션 동기화와 커밋 후 콜백</h3>
+  <p>트랜잭션이 활성화되면 커밋&nbsp;· 롤백 시점에 실행할 콜백을 등록할 수 있습니다. 커밋 후 콜백(<code>afterCommit</code>)&#8288;은 커밋이 성공한 뒤에, 완료 콜백(<code>afterCompletion</code>)&#8288;은 커밋이든 롤백이든 끝난 뒤에 호출됩니다.</p>
+  <p><code>@TransactionalEventListener</code>는 이 콜백을 이벤트로 감싼 것으로, 커밋 뒤에 실행되게 지정할 수 있습니다. 알림이나 메시지 발행처럼 <strong>DB와 함께 롤백할 수 없는 부수 효과</strong>를 트랜잭션 결과에 맞춰 실행할 때 사용합니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <h3>1. self-&#8288;invocation&nbsp;— 예외 없이 저장되지 않은 변경</h3>
+  <p>이전 백엔드를 새 플랫폼으로 이관하던 중, 변경이 예외 없이 저장되지 않는 버그로 이 문제를 겪었습니다(사례&nbsp;1). <code>open-&#8288;in-&#8288;view</code>를 비활성화한 환경에서는 트랜잭션이 없으면 엔티티가 이미 준영속 상태라 변경 감지가 일어나지 않습니다.</p>
+  <p>같은 문제는 회원 탈퇴 데이터 정리 작업을 수정할 때도 발생했습니다. 처음에는 키 목록 전체를 순회하는 루프에 <code>@Transactional</code> 하나가 걸려 있었습니다. 중간에 한 건이 실패하면 이미 성공한 키까지 전부 롤백되는데, 응답은 "99건 성공, 1건 실패"가 될 수 있었습니다. 배치는 그 응답대로 99건을 완료로 표시했습니다.</p>
+  <p>키마다 독립된 트랜잭션이 필요했는데, 같은 클래스의 메서드로 분리하면 self-&#8288;invocation 때문에 트랜잭션이 적용되지 않습니다. 그래서 키 단위 작업을 별도 빈으로 분리했습니다(결정&nbsp;1). 변경한 구조는 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 회원 탈퇴 데이터 정리: 키마다 독립 트랜잭션으로 보관 후 삭제</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">정리 요청 처리 (바깥 — 트랜잭션을 걸지 않는다)
+</span><span class="ln" style="--i:2">  키 목록을 하나씩 돌며
+</span><span class="ln" style="--i:4">    키 단위 작업 빈을 호출 (별도 빈 → 프록시 → 키마다 커밋)
+</span><span class="ln" style="--i:4">    성공이면 성공 목록에, 실패면 실패 목록에 기록
+</span><span class="ln" style="--i:2">  키별 성공 · 실패 목록을 응답
+</span><span class="ln">
+</span><span class="ln">키 단위 작업 (별도 빈 — 회원 조회 의존성은 주입받지 않는다)
+</span><span class="ln" style="--i:2">  트랜잭션 시작
+</span><span class="ln" style="--i:4">    아직 보관되지 않았으면 → 보관 테이블로 복사
+</span><span class="ln" style="--i:4">    원본 데이터 삭제
+</span><span class="ln" style="--i:2">  커밋</span></code></pre>
+  <div class="callout"><span class="label">설계 포인트</span><p>키 단위 빈에는 회원 정보를 조회하는 의존성을 일부러 넣지 않았습니다. 이 작업은 회원 서비스가 회원을 완전히 삭제한 <strong>뒤에도</strong> 동작해야 하기 때문입니다. "회원을 조회하지 말 것"을 주석으로 남기는 대신, 의존성 자체를 제거해서 컴파일 단계에서 경계를 강제했습니다.</p></div>
+
+  <h3>2. REQUIRES_NEW&nbsp;— 바깥이 롤백돼도 남아야 하는 기록</h3>
+  <p>바깥 트랜잭션이 롤백돼도 남아야 하는 기록이 있습니다. 아래 3가지가 그랬습니다.</p>
+  <ul>
+    <li>제휴사가 호출하는 API의 호출 이력</li>
+    <li>서비스 분리 때 직접 설계한 메시징(Transactional Outbox + Redis Streams)&#8288;의 실패 횟수</li>
+    <li>같은 메시징의 발행 실패 상태</li>
+  </ul>
+  <p>3가지 모두 처음에는 롤백되는 트랜잭션 안에서 기록되어서, 정작 실패했을 때 사라졌습니다. 호출 이력은 사례&nbsp;2, 메시징 쪽은 <a href="트랜잭셔널-아웃박스와-Redis-Streams.html">서비스 간 이벤트 전달 글</a>의 사례&nbsp;1&nbsp;· 2입니다. 그래서 실패 상태 반영을 PK 기준의 <code>REQUIRES_NEW</code> 전용 빈으로 분리하고, 바깥 처리 트랜잭션이 끝난 뒤에 호출했습니다. 구독 쪽 재처리 스케줄러의 흐름은 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 이벤트 재처리 스케줄러: 처리가 끝난 뒤 실패를 독립 커밋</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">일정 주기마다
+</span><span class="ln" style="--i:2">  처리할 이벤트 이력을 일정 건수만큼 조회
+</span><span class="ln" style="--i:2">  각 이력마다
+</span><span class="ln" style="--i:4">    처리 빈 호출 — 자기 트랜잭션에서 처리
+</span><span class="ln" style="--i:4">    실패하면 (이 시점엔 처리 트랜잭션이 이미 롤백으로 끝남)
+</span><span class="ln" style="--i:6">      실패 기록 빈 호출 — REQUIRES_NEW
+</span><span class="ln" style="--i:8">        이벤트 ID가 아니라 이력 PK 기준으로 실패 횟수 + 1
+</span><span class="ln" style="--i:8">        오류 메시지 저장
+</span><span class="ln" style="--i:6">      독립 커밋 (바깥 락이 풀린 뒤)</span></code></pre>
+  <div class="callout warn"><span class="label">REQUIRES_NEW의 대가</span><p><code>REQUIRES_NEW</code>는 바깥 트랜잭션을 중단한 채 <strong>두&nbsp;번째 커넥션</strong>을 잡습니다. 커넥션 풀 크기만큼 요청이 동시에 들어와 각자 첫 커넥션을 잡은 채 두&nbsp;번째를 기다리면, 풀 전체가 멈춥니다.</p>
+  <p>안쪽이 바깥 트랜잭션이 잡은 락을 기다려야 하면, 안쪽은 바깥을 기다리고 바깥은 안쪽이 끝나기를 기다립니다. gap lock을 잡은 바깥 트랜잭션 안에서 REQUIRES_NEW로 같은 범위에 INSERT하는 방식을 측정한 적이 있습니다. 커넥션이 고갈되어 5회 반복에 42분이 걸렸습니다(<a href="InnoDB-갭-락-데드락.html">InnoDB gap lock 글</a>의 결정&nbsp;1). 그래서 실패 기록은 바깥 트랜잭션이 <strong>끝난 뒤</strong>에 남기고, 외부 조회 경로에서 요청 하나가 커넥션 2개를 잡게 만들던 REQUIRES_NEW는 제거했습니다.</p></div>
+
+  <h3>3. 커밋 뒤 부수 효과와 롤백 보상</h3>
+  <p>알림 발송이나 파일 업로드 같은 DB 밖의 부수 효과는 트랜잭션과 함께 롤백되지 않습니다. 이전 Java 백엔드에서는 커밋 후&nbsp;/ 롤백 후 콜백을 등록하는 작은 유틸리티를 만들어서 경매 마감 알림과 이미지 처리에 사용했습니다. 새 플랫폼에서는 같은 목적으로 커밋 후 이벤트 리스너(<code>@TransactionalEventListener</code>)&#8288;를 사용했습니다.</p>
+  <p>입찰 알림이 대표적입니다. 리스너 안의 발송 실패는 경고 로그만 남기고 예외를 전파하지 않습니다. 이미 커밋된 입찰을 알림 실패로 롤백할 수는 없기 때문입니다.</p>
+  <p>반대 방향도 있습니다. 이미지를 S3에 먼저 업로드하고 DB에 메타데이터를 저장하다가 롤백되면, DB의 어떤 데이터도 가리키지 않는 파일이 S3에 남습니다. 이 경우 롤백 콜백에서 업로드한 파일을 삭제하는 <strong>보상</strong>을 등록했습니다. 유틸리티의 동작은 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 트랜잭션 콜백 유틸리티: 커밋 후 실행과 롤백 보상 등록</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">커밋 후 실행 등록
+</span><span class="ln" style="--i:2">  트랜잭션 동기화가 꺼져 있으면 → 이미 확정된 것이므로 즉시 실행
+</span><span class="ln" style="--i:2">  아니면 → 동기화 콜백을 등록하고 afterCommit 시점에 실행
+</span><span class="ln">
+</span><span class="ln">롤백 보상 등록
+</span><span class="ln" style="--i:2">  트랜잭션 동기화가 꺼져 있으면 → 롤백될 일이 없으니 등록하지 않음
+</span><span class="ln" style="--i:2">  아니면 → 동기화 콜백을 등록하고 afterCompletion 시점에 롤백이면 실행
+</span><span class="ln">
+</span><span class="ln">콜백 실행은 모두 예외를 잡아 경고 로그만 남긴다
+</span><span class="ln">
+</span><span class="ln">사용 예
+</span><span class="ln" style="--i:2">  파일 업로드 직후 → "롤백되면 그 파일 삭제"를 보상으로 등록</span></code></pre>
+
+  <h3>4. 외부 호출 동안 DB 커넥션을 잡지 않는다</h3>
+  <p>트랜잭션이 열려 있는 동안 DB 커넥션은 풀에서 빠져 있습니다. 외부 API를 트랜잭션 안에서 호출하면 외부가 느려지는 만큼 커넥션이 묶이고, 풀이 고갈되면 관계없는 API까지 느려집니다.</p>
+  <p>새 플랫폼에서 차량 등록 원부 조회 같은 외부 기관 조회(읽기 타임아웃 60~120초)&#8288;가 트랜잭션 안에서 실행되고 있어서 운영 경고가 반복됐습니다. 경위는 <a href="외부-API-연동-회복탄력성.html">외부 API 연동 글</a>의 사례&nbsp;3에 있고, 트랜잭션 쪽 해결은 결정&nbsp;3입니다.</p>
+  <p>외부 API를 호출할 수 있는 공개 메서드는 <code>NOT_SUPPORTED</code>로 바깥 트랜잭션을 끊고, 캐시 조회와 결과 저장만 짧은 트랜잭션으로 감쌌습니다. 본인인증 플랫폼과 상품권 발송에서도 같은 원칙을 지켰습니다. 상품권 단건 발송 메서드에는 일부러 <code>@Transactional</code>을 붙이지 않았고, 그 이유를 코드 주석에 남겨 두었습니다. 외부 기관 조회의 변경된 흐름은 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 외부 기관 조회: 외부 호출 동안 커넥션을 잡지 않는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">조회 요청 (NOT_SUPPORTED — 호출자가 연 트랜잭션도 끊는다)
+</span><span class="ln" style="--i:2">  짧은 트랜잭션 ① (TransactionTemplate)
+</span><span class="ln" style="--i:4">    유효한 저장 결과가 있으면 → 그대로 반환
+</span><span class="ln" style="--i:2">  외부 기관 호출 — 커넥션 없이 응답을 기다린다
+</span><span class="ln" style="--i:2">  짧은 트랜잭션 ② (TransactionTemplate)
+</span><span class="ln" style="--i:4">    받은 결과를 저장
+</span><span class="ln" style="--i:2">  결과 반환</span></code></pre>
+
+  <h3>5. 결제 웹훅은 두 트랜잭션으로</h3>
+  <p>가상계좌 입금 통지(PG사 웹훅)&#8288;를 새 플랫폼으로 이관하면서 처리를 트랜잭션 2개로 분리했습니다. 첫 번째는 <strong>입금 사실</strong>입니다. 통지 원문을 증거로 먼저 저장하고, 대기 상태인 주문만 완료로 변경한 뒤 가상계좌를 반환합니다. 여기서 실패하면 예외를 그대로 던져 롤백하고, PG사가 재전송하게 둡니다.</p>
+  <p>두&nbsp;번째는 <strong>정산 후처리</strong>입니다. 경매 낙찰 확정과 수수료 완료, 증빙 생성, 알림이 여기에 들어갑니다. 이 단계가 실패해도 입금 기록을 롤백하면 안 되므로, 예외를 로그로 남기고 운영에서 복구합니다.</p>
+  <p>여기서도 self-&#8288;invocation 문제를 피하려고, 같은 클래스의 메서드에 <code>@Transactional</code>을 거는 대신 <code>TransactionTemplate</code>으로 경계를 코드에 드러냈습니다. 두 트랜잭션의 내용은 아래와 같습니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 입금 통지 처리: 입금 사실과 정산 후처리를 두 트랜잭션으로</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">트랜잭션 1 — 입금 사실 확정
+</span><span class="ln" style="--i:2">  통지 원문을 증거로 먼저 저장
+</span><span class="ln" style="--i:2">  대기 상태인 주문을 조회
+</span><span class="ln" style="--i:2">  없으면 → 종료 (중복 통지는 여기서 멈춘다)
+</span><span class="ln" style="--i:2">  주문을 완료로 바꾸고 가상계좌 반환
+</span><span class="ln">커밋 — 실패하면 예외 전파 → 롤백 → PG사가 재전송
+</span><span class="ln">
+</span><span class="ln">트랜잭션 2 — 정산 후처리
+</span><span class="ln" style="--i:2">  낙찰 확정, 수수료 완료, 증빙 생성, 알림
+</span><span class="ln" style="--i:2">  실패하면 → 오류 로그만 남기고 트랜잭션 1은 되돌리지 않는다</span></code></pre>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>결정은 모두 경계를 어디에 두고, 그 경계를 코드에서 어떻게 드러낼지에 관한 것이었습니다. 판단이 갈린 것은 3가지였습니다.</p>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 항목별 트랜잭션은 별도 빈으로 나누고, 그 빈에는 회원 조회 의존성을 넣지 않는다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>이전 Java 백엔드의 회원 탈퇴 데이터 정리 작업입니다. 배치가 키 목록을 넘기고 응답의 성공 목록을 보고 각 키를 완료로 표시하는데, 키 목록 전체를 도는 루프가 한 트랜잭션이었습니다. 이 작업이 실행될 때는 회원 서비스에서 회원이 이미 삭제됐을 수 있습니다.</dd>
+      <dt class="key">선택</dt><dd>바깥 루프에는 트랜잭션을 걸지 않고, 키 하나의 “보관&nbsp;→ 삭제”를 별도 빈의 <code>@Transactional</code> 메서드로 분리했습니다. 응답은 키별 성공&nbsp;· 실패 목록으로 변경하고, 그 빈에는 회원 조회 의존성을 넣지 않았습니다.</dd>
+      <dt class="key">근거</dt><dd>한 트랜잭션으로 묶으면 1건만 실패해도 이미 성공한 키까지 롤백되는데, 응답은 “99건 성공”이 되고 배치는 그대로 완료로 표시합니다. 같은 클래스 안의 호출은 프록시를 거치지 않아 트랜잭션이 적용되지 않습니다(Spring 공식 문서).</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>한 트랜잭션 + 한 건이라도 실패하면 5xx (처음 규칙)</strong>&nbsp;— 키를 묶어 받게 되자 1건 실패로 성공한 99건까지 재처리 대상이 되고, 영구히 실패하는 키 하나가 나머지를 계속 막았음</li>
+        <li><strong>같은 클래스에서 <code>TransactionTemplate</code>으로 키마다 경계 (돌아보면)</strong>&nbsp;— 경계는 충분히 드러나지만, “회원을 조회하지 않는다”를 의존성으로 강제할 수는 없음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>일부만 성공한 상태가 정상 결과가 되어, 호출자가 키별 결과를 확인해 처리해야 합니다. 빈이 하나 늘었습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>같은 결정을 하겠습니다. “같은 클래스의 <code>@Transactional</code> 메서드 호출”은 이 프로젝트에서 세&nbsp;번 이상 반복된 실수라, 리뷰에 맡기지 않고 정적 검사로 막으려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 실패 기록은 REQUIRES_NEW로, 단 바깥 트랜잭션이 끝난 뒤에 남긴다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>Redis Streams 기반 메시징에서 처리 실패 횟수와 발행 실패 상태가 처리 트랜잭션 안에서 기록되고 있었습니다. Redis Streams에는 실패 메시지를 따로 모으는 큐(DLQ)&#8288;로 옮기는 기능이 없어서, 이 값으로 최대 재시도와 DLQ 이동을 판단했습니다.</dd>
+      <dt class="key">선택</dt><dd>실패 상태 반영만 맡는 전용 빈을 두고, PK 기준 <code>REQUIRES_NEW</code>로 커밋합니다. 이 빈은 처리 트랜잭션이 롤백으로 <strong>끝난 뒤</strong> 스케줄러에서 호출합니다.</dd>
+      <dt class="key">근거</dt><dd>수정 후 실패 횟수가 실제로 증가하고, 최대 재시도에서 DLQ로 이동하는 것을 테스트로 확인했습니다. 반대로 바깥이 락을 잡은 채 안쪽 REQUIRES_NEW가 같은 범위에 INSERT하는 구조는, 다른 기능에서 측정해 보니 5회 반복에 42분이 걸렸습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>같은 트랜잭션에서 예외를 잡고 기록 (돌아보면)</strong>&nbsp;— 안쪽 프록시가 rollback-only를 표시해 커밋 시점에 <code>UnexpectedRollbackException</code>이 나고, 기록도 함께 사라짐</li>
+        <li><strong>처리 트랜잭션 안에서 바로 REQUIRES_NEW 호출 (돌아보면)</strong>&nbsp;— 요청 하나가 커넥션 2개를 동시에 잡고, 안쪽이 바깥 락을 기다리면 두 트랜잭션이 서로를 기다리며 멈춤</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>실패 기록과 처리 결과가 서로 다른 커밋이라, 그 사이에 프로세스가 비정상 종료되면 처리를 시작한 채 끝나지 않은 행이 남을 수 있습니다. 그래서 처리 중 상태로 오래 남은 행을 다시 처리 대상에 넣는 로직을 함께 추가했습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>브로커가 재전달 횟수와 DLQ를 직접 관리하는 환경이었다면 실패 횟수를 브로커에 맡겼을 것입니다. 이후 모듈러 모놀리스로 통합하면서 이 이벤트 버스는 제거했고, 유실되면 안 되는 메시지에만 관리형 큐(SQS)&#8288;를 사용합니다(<a href="모놀리스에서-MSA-그리고-모듈러-모놀리스.html">모놀리스&nbsp;→ MSA&nbsp;→ 모듈러 모놀리스 글</a>).</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 외부 호출 구간은 트랜잭션 밖에 두고, DB 작업만 짧은 트랜잭션으로 나눈다</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>새 플랫폼의 외부 기관 조회는 읽기 타임아웃이 60~120초인데, 이전 백엔드를 이관하면서 메서드 전체를 한 트랜잭션으로 묶은 구조가 그대로 남아 있었습니다. 운영에서 커넥션 누수(leak) 경고가 반복됐습니다.</dd>
+      <dt class="key">선택</dt><dd>외부 API를 호출할 수 있는 공개 메서드는 <code>NOT_SUPPORTED</code>로 바깥 트랜잭션을 끊고, 캐시 조회와 결과 저장만 각각 <code>TransactionTemplate</code>의 짧은 트랜잭션으로 감쌌습니다.</dd>
+      <dt class="key">근거</dt><dd>운영 로그의 누수 경고 가운데 약 98%&#8288;가 한 외부 조회에서 나왔습니다. 실제 커넥션 풀을 사용하는 회귀 테스트에서 외부 호출 순간의 활성 커넥션 수는 예전 구조가 1, 수정한 구조가 0이었습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>커넥션 풀 늘리기 (돌아보면)</strong>&nbsp;— 고갈 시점만 늦춰지고, DB 최대 연결 수는 다른 서비스와 공유함</li>
+        <li><strong><code>NOT_SUPPORTED</code>만 붙이기 (당시 시도)</strong>&nbsp;— 동기화만 켜진 범위에 공유 <code>EntityManager</code>가 묶여, 캐시 조회 때 얻은 커넥션을 메서드가 끝날 때까지 잡고 있었음</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>저장과 재조회가 서로 다른 트랜잭션이 되어, 방금 저장한 행이 결과에서 빠지는지 확인하는 테스트를 따로 둬야 했습니다. 요청 스레드는 여전히 외부 응답을 기다리므로 동시 호출 제한이 따로 있어야 합니다.</dd>
+      <dt>다시 선택한다면</dt><dd>처음 이관할 때부터 “외부 호출이 있는 메서드에는 트랜잭션을 걸지 않는다”를 이관 체크리스트에 넣으려고 합니다. 이번에는 운영 경고가 발생한 뒤에야 발견했습니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="트러블슈팅">트러블슈팅<a class="self" href="#트러블슈팅" aria-label="이 절의 주소"></a></h2>
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;1</span> 이전 백엔드의 차량 정보 입력 API를 이관하던 중, 정상 응답인데 등록 단계가 넘어가지 않음</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>이전 백엔드의 API를 새 플랫폼으로 이관하고 있었습니다. 차량 정보를 직접 입력하는 API도 그중 하나였고, 새 플랫폼은 <code>open-&#8288;in-&#8288;view=false</code>로 설정돼 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>이 API가 정상 응답을 반환하는데, 등록 단계가 다음 단계로 넘어가지 않았습니다. 예외도 로그도 없었습니다. 이관 작업 중에 발견해서, 운영 사용자가 이 코드를 사용하기 전이었습니다.</dd>
+      <dt class="key">원인</dt><dd>서비스 메서드가 같은 클래스의 <code>@Transactional</code> 메서드를 직접 호출해 프록시를 거치지 않았습니다. 엔티티는 이미 준영속 상태였고, 변경 감지가 일어나지 않았습니다. 저장 컴포넌트를 호출하는지만 보는 가짜 객체 기반 단위 테스트로는 이 문제가 드러나지 않았습니다.</dd>
+      <dt class="key">해결</dt><dd>쓰기 로직을 별도 빈으로 분리하고, 그 빈의 메서드에 트랜잭션을 걸었습니다. 실제 JPA를 사용하는 통합 테스트로 변경된 값이 DB에 반영되는 것을 확인했고, 수정 후에는 단계가 정상적으로 넘어갑니다.</dd>
+      <dt class="key">재발 방지</dt><dd>같은 클래스 안의 호출로 경계를 나누지 않고, 별도 빈이나 <code>TransactionTemplate</code>만 사용하는 것을 규칙으로 정했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;2</span> 정비 제휴사가 호출하는 API에 호출 이력을 남기던 중, 실패한 호출의 이력만 사라짐</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>정비 제휴사가 호출하는 API에 모든 호출 이력을 남기기로 하고, 이력 저장을 본 처리 흐름에 넣었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>정작 원인을 추적해야 하는 실패 호출의 이력이 남지 않았습니다. 실패 호출의 요청 원문을 볼 수 없어, 제휴사와 원인을 맞춰 보기 어려웠습니다.</dd>
+      <dt class="key">원인</dt><dd>이력 저장이 본 처리와 같은 트랜잭션이라, 본 처리가 실패해 롤백되면 이력도 함께 롤백됐습니다.</dd>
+      <dt class="key">해결</dt><dd>이력 저장을 흐름 맨 앞으로 이동하고, <code>REQUIRES_NEW</code>로 독립 커밋되게 했습니다. <code>REQUIRES_NEW</code>는 바깥 트랜잭션을 중단하고 독립된 물리 트랜잭션으로 커밋하므로(Spring 공식 문서), 본 처리가 롤백돼도 먼저 커밋한 이력 행은 남습니다. 수정 후에는 성공&nbsp;· 실패와 상관없이 이력이 남습니다.</dd>
+      <dt class="key">재발 방지</dt><dd>“감사 이력은 독립 커밋”을 새 플랫폼의 외부 연동 이력에도 적용했습니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;3</span> 상품권 발송 요청의 중복 저장을 막던 중, 유니크 충돌을 잡아 처리했는데 커밋에서 예외</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>상품권 발송 요청은 요청 키에 유니크 제약을 걸어 중복을 막습니다. 같은 키가 동시에 들어오면 제약 위반을 바깥 트랜잭션 안에서 잡아, 먼저 저장된 요청을 반환하도록 만들고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>제약 위반을 잡아 처리해도 커밋 시점에 <code>UnexpectedRollbackException</code>이 났습니다. 충돌한 쪽이 먼저 저장된 요청을 받는 대신 500을 받는 구조였습니다.</dd>
+      <dt class="key">원인</dt><dd>같은 구조를 주간 이벤트 보상 기능에서 실제 MySQL로 재현해 이 예외를 확인했습니다. Spring Data의 <code>saveAndFlush</code>는 그 자체가 트랜잭션 프록시라, 안에서 난 예외가 공유 트랜잭션을 rollback-only로 표시합니다. 바깥에서 예외를 잡아도 표시는 남습니다.</dd>
+      <dt class="key">해결</dt><dd>저장만 별도의 <code>REQUIRES_NEW</code> 트랜잭션에 넣어, 충돌이 나도 그 작은 트랜잭션만 롤백되게 했습니다. 바깥은 먼저 저장된 행을 다시 읽어 반환하고, 수정 후 충돌한 쪽은 먼저 저장된 요청을 받습니다. 이 방식은 안쪽 트랜잭션이 바깥 락을 기다릴 일이 없을 때만 안전해서, 락이 얽히는 곳에서는 예외 자체가 발생하지 않는 멱등 INSERT(<code class="nws">ON DUPLICATE KEY UPDATE</code>)&#8288;를 사용했습니다(InnoDB gap lock 글 결정&nbsp;1).</dd>
+    </dl>
+  </details>
+
+  <details class="record incident">
+    <summary><span class="rec-label">사례&nbsp;4</span> 상품권 발송 배치를 로컬에서 끝까지 실행하던 중, 건을 처리하면 잡이 실패로 끝남</summary>
+    <dl>
+      <dt class="key">작업 상황</dt><dd>상품권 발송 배치와 결과 재조회 배치를 Spring Batch 의 <code>TaskletStep</code>으로 만들고, 트랜잭션 속성은 <code>NOT_SUPPORTED</code>로 두었습니다. 로컬 서버에서 잡을 끝까지 실행해 보고 있었습니다.</dd>
+      <dt class="key">발생한 문제</dt><dd>건을 1건이라도 처리하면 잡이 실패로 끝나고, 최종 상태를 확정할 수 없는 것으로 기록됐습니다. 틀린 것은 잡 상태였고, 건별 발송 결과는 맞게 저장됐습니다.</dd>
+      <dt class="key">원인</dt><dd><code>TaskletStep</code>은 트랜잭션 속성을 <code>NOT_SUPPORTED</code>로 지정해도 트랜잭션 동기화를 켭니다. 그래서 영속성 컨텍스트 하나가 스텝 내내 묶였고, 스텝 끝에 배치 실행 정보를 저장할 때 이전 버전 엔티티가 낙관적 락 충돌을 일으켰습니다. 트랜잭션이 없어도 동기화는 켜질 수 있었던 것입니다. 실제 배치 스텝과 JPA로 잡을 끝까지 실행하는 테스트로 이 실패를 재현했습니다.</dd>
+      <dt class="key">해결</dt><dd>트랜잭션도 동기화도 만들지 않는 전용 스텝으로 변경했고, 같은 테스트가 수정 후 통과합니다.</dd>
+      <dt class="key">재발 방지</dt><dd>잡을 끝까지 실행하는 이 테스트를 남겼습니다. 수정 전 스텝에서는 이 테스트가 실패합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>트랜잭션 경계는 호출자가 무엇을 한 묶음으로 원하는지를 보고 정합니다.</summary><p>탈퇴 데이터 정리에서 배치는 키별 결과를 원했는데, 루프 전체가 한 트랜잭션이라 "99건 성공" 응답과 실제 DB 상태가 어긋날 수 있었습니다. 호출자가 항목별 결과를 원하면 항목별 트랜잭션이 맞습니다.</p></details>
+    <details><summary>실패 기록은 실패하는 트랜잭션 밖에 남깁니다.</summary><p>제휴사 호출 이력과 메시징의 실패 횟수는 모두 롤백되는 트랜잭션 안에서 기록됐습니다. 그래서 실패했을 때 기록이 사라졌습니다. 다만 REQUIRES_NEW는 커넥션을 하나 더 사용하고, 바깥이 잡은 락과 얽히면 42분 측정처럼 멈춥니다. 그래서 바깥 트랜잭션이 끝난 뒤에 남기게 했습니다.</p></details>
+    <details><summary>DB 트랜잭션 안에서는 외부 네트워크 호출을 하지 않습니다.</summary><p>외부 기관 조회에서 외부 API가 60초 뒤 503을 반환하는 동안, 커넥션이 사용되지 않은 채 묶여 있었고 누수 경고가 반복됐습니다. <code>NOT_SUPPORTED</code>만 붙여서는 공유 <code>EntityManager</code>가 커넥션을 계속 잡고 있어, DB 작업을 짧은 트랜잭션으로 직접 분리해야 했습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html">Spring Framework Reference&nbsp;— Using @Transactional</a>&nbsp;— 프록시 모드에서는 프록시를 거쳐 들어온 외부 호출만 가로채므로 같은 객체 안의 호출(self-&#8288;invocation)&#8288;에는 트랜잭션이 적용되지 않는다는 설명을 확인했습니다.</li>
+    <li><a href="https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html">Spring Framework Reference&nbsp;— Transaction Propagation</a>&nbsp;— <code>REQUIRED</code> 안쪽 범위가 rollback-only를 표시하면 바깥 커밋에서 <code>UnexpectedRollbackException</code>이 나고, <code>REQUIRES_NEW</code>는 독립된 물리 트랜잭션을 쓴다는 동작을 확인했습니다.</li>
+    <li><a href="https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/support/AbstractPlatformTransactionManager.html#SYNCHRONIZATION_ALWAYS">Spring Framework 6.2 API&nbsp;— AbstractPlatformTransactionManager.<wbr>SYNCHRONIZATION_<wbr>ALWAYS</a>&nbsp;— 기본값인 SYNCHRONIZATION_<wbr>ALWAYS가 실제 트랜잭션이 없는 “빈” 트랜잭션에도 트랜잭션 동기화를 켠다는 정의를 확인했습니다.</li>
+    <li><a href="https://docs.spring.io/spring-batch/reference/5.2/step/tasklet.html">Spring Batch 5.2 Reference&nbsp;— TaskletStep</a>&nbsp;— <code>Tasklet</code> 호출마다 트랜잭션으로 감싸 실행된다는 동작을 확인했습니다.</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="다중-인스턴스-알림-한-번만-보내기.html"><span class="t">다중 인스턴스에서 운영 알림 한&nbsp;번만 보내기&nbsp;— upsert 대입 순서와 분산 락 행 재사용</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 REQUIRES_NEW, Spring Batch</span></a></li>
+      <li><a href="미니게임-보상-한-번만-지급.html"><span class="t">미니게임 보상 지급 설계&nbsp;— 서버 발급 게임과 잠금 행으로 재전송&nbsp;· 동시 요청에도 한&nbsp;번만 지급</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.12</span></a></li>
+      <li><a href="멱등성-설계.html"><span class="t">멱등성 설계&nbsp;— 보상 지급&#8288;·<wbr>상품권 발송&#8288;·<wbr>외부 API에서 중복 요청을 한&nbsp;번만 처리하기</span><span class="meta">데이터베이스&nbsp;· 동시성&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.05&nbsp;– 2026.12</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="경매-동시성-비관적-락.html"><span class="dir">← 이전 글</span><strong>경매 입찰 동시성 제어</strong></a><a class="next" href="대량-데이터-이관과-스키마-동기화.html"><span class="dir">다음 글 →</span><strong>대량 데이터 이관과 스키마 동기화</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a><a href="../projects/car-selling-migration.html">이 글과 이어지는 프로젝트 →</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#트러블슈팅">트러블슈팅</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>

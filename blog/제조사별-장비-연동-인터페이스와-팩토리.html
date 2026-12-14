@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>제조사마다 다른 장비 연동 — 인터페이스와 팩토리 · 기술 노트</title>
+<meta name="description" content="골프 연습장 타석기를 앱 예약으로 넓히면서 제조사마다 다른 제어 방식을 장비 제어 인터페이스와 팩토리로 나누고, 예약 시간에 맞춰 배치가 타석기를 켜고 끄게 만든 기록입니다.">
+<meta property="og:title" content="제조사마다 다른 장비 연동 — 인터페이스와 팩토리">
+<meta property="og:description" content="골프 연습장 타석기를 앱 예약으로 넓히면서 제조사마다 다른 제어 방식을 장비 제어 인터페이스와 팩토리로 나누고, 예약 시간에 맞춰 배치가 타석기를 켜고 끄게 만든 기록입니다.">
+<meta property="og:type" content="article">
+<link rel="stylesheet" href="../assets/site.css?v=2726764725">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<script src="../assets/blog.js" defer></script>
+<script src="../assets/site.js?v=439706599" defer></script>
+</head>
+<body class="post-page">
+<a class="skip-link" href="#main">본문으로 건너뛰기</a>
+<header class="site-header"><div class="inner">
+  <a class="brand" href="../index.html">문준혁<span class="brand-sub">기술 노트</span></a>
+  <nav class="site-nav" aria-label="주 메뉴"><ul>
+    <li><a href="../blog/index.html" data-label="현업 사례" aria-current="page">현업 사례</a></li>
+    <li><a href="../projects/index.html" data-label="프로젝트">프로젝트</a></li>
+    <li><a href="../work.html" data-label="업무 방식">업무 방식</a></li>
+  </ul></nav>
+</div></header>
+
+<div class="layout" role="main">
+<nav class="post-side" aria-label="주제별 글">
+  <p class="side-title">주제별 글</p>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li class="is-open"><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a><ul>
+      <li><a href="모놀리스에서-MSA-그리고-모듈러-모놀리스.html">레거시 모놀리스 분리와 재통합</a></li>
+      <li><a href="Map-기반-연동-API를-타입-있는-REST-API로.html">Map 기반 연동 API를 타입을 명시한 REST API로</a></li>
+      <li><a href="제조사별-장비-연동-인터페이스와-팩토리.html" aria-current="page">제조사마다 다른 장비 연동</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+</nav>
+<article id="main" tabindex="-1">
+  <p class="post-meta"><a href="index.html?cat=architecture">아키텍처</a><span class="period"><span class="k">작업 기간</span> 2021.08&nbsp;– 2021.11</span><span class="ctx">아파트 IoT 플랫폼</span></p>
+  <h1>제조사마다 다른 장비 연동</h1>
+  <p class="post-sub">인터페이스와 팩토리로 나누기</p>
+  <ul class="tags"><li>Kotlin</li><li>Spring Boot</li><li>팩토리 패턴</li><li>장비 연동</li><li>@Scheduled</li><li>ActiveMQ</li></ul>
+  <nav class="toc-fold" id="toc-fold" aria-label="목차"><details><summary>이 글의 차례</summary><ol><li><a href="#배경">배경&nbsp;— 발권만 되던 타석기를 앱 예약으로</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></details></nav>
+  <p class="lead">아파트 단지 안 골프 연습장의 타석기 이용 방식을 현장 발권에서 앱 예약까지 확장했습니다. 이때 제조사마다 다른 제어 방식을 장비 제어 인터페이스와 팩토리로 분리한 과정과 겪은 문제를 정리했습니다. 한 제조사는 REST 호출로, 다른 제조사는 업체 DB에 명령 행을 기록하는 방식으로 장비를 제어했습니다. 예약 시간에 맞춰 배치가 타석기를 켜고 끄며, 실패하면 다음 배치가 다시 시도합니다.</p>
+  <nav class="toc-fold side-fold" aria-label="주제별 글"><details><summary>주제별 글</summary>
+  <ul class="side-list">
+    <li><a href="index.html?cat=ai">AI 엔지니어링 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=distributed">분산 시스템 <span class="n">4</span></a></li>
+    <li class="is-open"><a href="index.html?cat=architecture">아키텍처 <span class="n">3</span></a><ul>
+      <li><a href="모놀리스에서-MSA-그리고-모듈러-모놀리스.html">레거시 모놀리스 분리와 재통합</a></li>
+      <li><a href="Map-기반-연동-API를-타입-있는-REST-API로.html">Map 기반 연동 API를 타입을 명시한 REST API로</a></li>
+      <li><a href="제조사별-장비-연동-인터페이스와-팩토리.html" aria-current="page">제조사마다 다른 장비 연동</a></li>
+    </ul></li>
+    <li><a href="index.html?cat=database">데이터베이스&nbsp;· 동시성 <span class="n">7</span></a></li>
+    <li><a href="index.html?cat=cache">캐시&nbsp;· 성능 <span class="n">1</span></a></li>
+    <li><a href="index.html?cat=infra">인프라&nbsp;· 운영 <span class="n">3</span></a></li>
+    <li><a href="index.html?cat=security">보안 <span class="n">2</span></a></li>
+    <li><a href="index.html?cat=network">네트워크&nbsp;· IoT <span class="n">2</span></a></li>
+  </ul>
+  </details></nav>
+
+  <h2 id="배경">배경&nbsp;— 발권만 되던 타석기를 앱 예약으로<a class="self" href="#배경" aria-label="이 절의 주소"></a></h2>
+  <p>제가 일한 아파트 IoT 플랫폼에서는 클라우드 서버가 여러 단지를 관리하고, 단지마다 온프레미스 서버가 하나씩 있어 출입문&nbsp;· 엘리베이터&nbsp;· 커뮤니티 시설 장비를 직접 제어했습니다. 커뮤니티 시설 가운데 골프 연습장이 있었고, 입주민이 현장 키오스크에서 표를 끊으면 정해진 타석기가 켜지는 방식이었습니다.</p>
+  <p>요구사항은 이 연습장을 앱에서도 미리 예약할 수 있게 하는 것이었습니다. 예약한 시간이 되면 사람이 키오스크 앞에 서 있지 않아도 타석기가 켜지고, 끝나는 시간에는 꺼져야 했습니다. 또 기존 발권 방식을 제거할 수는 없어서, 같은 연습장 안에서 발권용 타석과 예약용 타석을 함께 운영해야 했습니다.</p>
+  <p>문제는 타석기 제조사가 2곳이고 제어 방식이 전혀 달랐다는 점입니다.</p>
+  <ul>
+    <li><strong>제조사 A</strong>&nbsp;— 단지의 시설 연동 서버에 REST로 명령을 전송하면 장비가 바로 반응합니다. 응답으로 성공 여부를 알 수 있습니다.</li>
+    <li><strong>제조사 B</strong>&nbsp;— 현장에 업체 DB가 있고, 그 DB의 명령 테이블에 행을 기록하면 업체 프로그램이 주기적으로 읽어 장비를 제어합니다. 명령을 기록한 순간에는 장비가 동작했는지 알 수 없고, 업체 DB의 장비 상태 테이블을 다시 읽어 봐야 합니다.</li>
+  </ul>
+  <p>제약이 하나 더 있었습니다. 타석기 장비 모델과 제어 로직 일부가 여러 서비스가 공유하는 사내 라이브러리에 포함돼 있었습니다. 장비 상태 형태를 변경하려면 라이브러리를 수정하고 버전을 올린 뒤 라이브러리를 사용하는 서비스를 모두 함께 수정해야 했습니다.</p>
+  <p>장비 통합 제어 구조 설계와 예약 확장은 제가 혼자 맡았습니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="핵심-개념">핵심 개념<a class="self" href="#핵심-개념" aria-label="이 절의 주소"></a></h2>
+  <h3>인터페이스와 팩토리&nbsp;— “무엇을 할지”와 “어떻게 할지” 나누기</h3>
+  <p>제조사가 달라도 서비스에서 장비에 요청하는 동작은 같습니다. “이 타석기를 N분 동안 켜라”, “이 타석기를 꺼라”입니다. 다른 것은 그 명령을 장비까지 전달하는 방법뿐입니다. 그래서 이 동작을 인터페이스로 정하고, 전달 방법은 제조사마다 구현 클래스로 나눕니다. 어떤 구현을 사용할지는 팩토리 한&nbsp;곳이 정합니다.</p>
+  <p>이렇게 분리하면 예약 배치나 키오스크 발권 로직은 “켜기&nbsp;· 끄기”만 알고, REST인지 DB 기록인지는 모릅니다. 새 제조사가 들어오면 구현 클래스 하나와 팩토리의 분기 한 줄을 추가하면 됩니다. 반대로 분리하지 않으면 “제조사가 A면 REST, B면 DB”라는 분기가 예약&nbsp;· 발권&nbsp;· 취소&nbsp;· 종료 코드마다 반복됩니다.</p>
+
+  <h3>장비 shadow 데이터&nbsp;— 원하는 상태와 현재 상태</h3>
+  <p>이 플랫폼은 장비마다 문서 하나를 두고, 그 안에 원하는 상태와 현재 상태, 변하지 않는 정보, 장비 메타데이터를 구분해 저장했습니다. AWS IoT Device Shadow가 앱이 원하는 상태를 기록하고 장비가 실제 상태를 보고하게 분리하는 것과 같은 방식입니다. 팀에서는 이 문서를 shadow 데이터라고 불렀고, 출입 장비&nbsp;· 홈넷 장비&nbsp;· 타석기 모두 같은 틀을 사용했습니다. 타석기 데이터의 메타데이터에는 장비 이름, 속한 구역, 그리고 태그 목록이 들어 있습니다. 뒤에서 이 태그로 제조사와 용도(발권&nbsp;· 예약)&#8288;를 구분합니다.</p>
+
+  <h3>상태를 주기적으로 조회해 결과 확인하기</h3>
+  <p>제조사 B처럼 “명령을 기록해 두면 업체 프로그램이 나중에 읽어 간다”는 방식에는 명령이 성공했다는 응답이 없습니다. 결과를 알려면 상태를 다시 읽는 수밖에 없습니다. 이때 정해야 하는 것은 2가지입니다. 얼마 동안 기다릴지, 그리고 끝내 바뀌지 않으면 이미 기록한 명령을 어떻게 되돌릴지입니다.</p>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="내가-한-설계와-구현">내가 한 설계와 구현<a class="self" href="#내가-한-설계와-구현" aria-label="이 절의 주소"></a></h2>
+  <h3>장비 제어 인터페이스와 팩토리</h3>
+  <p>인터페이스에는 타석기 켜기(대상 장비 목록, 사용 시간)&#8288;와 끄기(대상 장비 목록)&#8288;를 두고, 둘 다 장비가 실제로 반응했는지를 참&nbsp;· 거짓으로 반환하게 했습니다. 대상이 목록인 이유는 한 타석에 장비가 짝으로 묶여 있는 경우가 있어서입니다. 장비 데이터의 태그에 짝 장비 번호가 있으면 함께 켜고 끕니다. 아래는 인터페이스와 팩토리의 흐름입니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 장비 제어 인터페이스와 팩토리: 장비 태그로 제조사 구현을 선택하는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">인터페이스 타석기 제어
+</span><span class="ln" style="--i:4">    켜기(대상 장비 목록, 사용 시간) → 장비가 켜졌는가
+</span><span class="ln" style="--i:4">    끄기(대상 장비 목록) → 장비가 꺼졌는가
+</span><span class="ln">
+</span><span class="ln">구현 제조사 A 제어 : 타석기 제어
+</span><span class="ln" style="--i:4">    켜기 = 시설 연동 서버에 장비별 「켜기 + 사용 시간」 REST 요청
+</span><span class="ln" style="--i:8">        응답 코드로 성공 여부 판단
+</span><span class="ln">
+</span><span class="ln">구현 제조사 B 제어 : 타석기 제어
+</span><span class="ln" style="--i:4">    켜기 = 업체 DB 명령 테이블에 장비별 「켜기」 행 저장 (한 트랜잭션)
+</span><span class="ln" style="--i:8">        업체 DB 상태 테이블을 폴링해 장비가 켜진 상태로 바뀌었는지 확인
+</span><span class="ln">
+</span><span class="ln">팩토리.구현 고르기(장비)
+</span><span class="ln" style="--i:4">    제조사 = 장비 데이터 태그에서 제조사 태그 읽기
+</span><span class="ln" style="--i:4">    제조사가 A → 제조사 A 제어
+</span><span class="ln" style="--i:4">    제조사가 B → 제조사 B 제어
+</span><span class="ln" style="--i:4">    그 밖 → 알 수 없는 제조사 오류</span></code></pre>
+  <p>예약 배치, 예약 취소, 키오스크 발권은 모두 “팩토리에서 구현을 받아 켜기&nbsp;· 끄기를 호출한다”는 같은 형태가 됐습니다. 이 코드는 장비가 어느 제조사인지 모릅니다.</p>
+
+  <h3>라이브러리에 묶여 있던 장비 모델을 서비스 안으로</h3>
+  <p>처음에는 타석기 모델이 사내 공용 라이브러리에 있었습니다. 현재 상태 형태가 하나뿐이라 발권용 정보(발권한 사람, 대기 정보)&#8288;와 예약에 필요한 정보가 한 구조에 섞여야 했고, 상태를 판단하는 로직도 서비스 밖에 있었습니다. 예약 기능을 추가하려면 현재 상태에 예약 번호&nbsp;· 시작&nbsp;· 종료&nbsp;· 정리 시간을 추가하고, “지금 켤 수 있나”, “지금 꺼야 하나” 같은 판단도 넣어야 했습니다. 그때마다 라이브러리를 수정해 버전을 올리는 방식은 맞지 않았습니다.</p>
+  <p>그래서 단지 서버 안으로 모델을 이동하면서 공통 부분(메타데이터, 태그 읽기, 제조사&nbsp;· 용도 판별)&#8288;은 타석기 데이터 인터페이스로, 용도마다 다른 현재 상태는 발권용 데이터와 예약용 데이터 두 문서로 분리했습니다. 예약용 데이터에는 “사용 가능하고 장비 상태가 정상인가”, “사용 중이고 종료 시간이 지났는가”, “예약으로 사용 시작&nbsp;· 사용 종료 후 정리 시간” 같은 판단과 상태 변경을 메서드로 두었습니다. 배치는 이 메서드만 호출하고 상태 필드를 직접 비교하지 않습니다.</p>
+  <p>모델을 서비스 안에 두자 장비 용도 전환도 단순해졌습니다. 용도는 장비 데이터의 태그 하나(발권 또는 예약)&#8288;로 정하고, 관리자 화면에서 태그를 변경하면 그 타석은 다음 배치부터 예약 대상에 들어가거나 빠집니다. 이 구조로 관리자가 시간대에 따라 일부 타석을 발권에서 예약으로 전환해 운영할 수 있게 됐습니다.</p>
+
+  <h3>예약 데이터 전달&nbsp;— 클라우드에서 생성하고 단지로 전달하기</h3>
+  <p>예약 자체는 클라우드에서 생성됐습니다. 같은 시간대 중복 예약은 클라우드에서 예약을 생성하는 시점에 막고, 장비와 예약 정보에는 버전을 두었습니다. 생성 시점에 중복을 막아 두면 단지 서버에는 확정된 예약만 전달되므로, 단지 서버는 중복 예약을 다시 판단하지 않아도 됩니다. 예약 생성&nbsp;· 삭제는 메시지 브로커(ActiveMQ)&#8288;로 단지 서버에 전달됩니다.</p>
+  <p>단지 서버의 수신 쪽은 같은 메시지가 두&nbsp;번 와도 문제가 없게 구현했습니다. 이미 받은 예약 번호면 무시하고, 예약 대상 장비 목록에 없는 장비이거나 예약 운영 설정이 없으면 역시 무시합니다. 예약이 삭제되면 그 타석이 켜져 있을 수 있으므로 팩토리로 구현을 받아 끄기 명령을 전송합니다.</p>
+
+  <h3>예약 시간에 맞춰 타석기를 켜고 끄는 배치</h3>
+  <p>단지 서버에서 1분마다 실행되는 배치 2개가 타석기를 켜고 끕니다. 아래는 켜는 배치의 흐름입니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— 예약 시작 배치: 시작 시간이 지난 예약의 타석기를 켜는 흐름</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">매분 실행
+</span><span class="ln" style="--i:4">    대상 예약 = 아직 시작하지 않은 예약을 장비별로 묶어 가장 이른 것 하나씩
+</span><span class="ln" style="--i:8">        그중 시작 시간이 지금 이전인 것
+</span><span class="ln" style="--i:4">    대상 없음 → 종료
+</span><span class="ln" style="--i:4">    켤 수 있는 장비 = 예약 용도 태그 + 사용 가능 + 장비 정상
+</span><span class="ln" style="--i:4">    대상 예약마다
+</span><span class="ln" style="--i:8">        장비가 켤 수 있는 장비가 아니면 → 건너뜀 (다음 분에 다시 봄)
+</span><span class="ln" style="--i:8">        사용 시간 = 지금부터 예약 종료 시간까지
+</span><span class="ln" style="--i:8">        구현 = 팩토리.구현 고르기(장비)
+</span><span class="ln" style="--i:8">        구현.켜기(장비와 짝 장비, 사용 시간)가 성공이면
+</span><span class="ln" style="--i:12">            → 성공 목록에 추가
+</span><span class="ln" style="--i:4">    성공 목록의 예약을 사용 시작 상태로 한 번에 변경</span></code></pre>
+  <p>끄는 배치도 같은 구조입니다. 예약용 데이터 중 사용 중이면서 종료 시간이 지난 장비를 찾아 끄기 명령을 전송하고, 성공하면 예약을 사용이 끝난 상태로 바꿉니다. 예약 상태(예약됨&nbsp;→ 사용 중&nbsp;→ 사용 완료, 그리고 취소)&#8288;가 배치의 진행 기록 역할을 합니다.</p>
+  <p>실패 처리도 이 예약 상태로 했습니다. 켜기가 실패한 예약은 시작하지 않은 상태로 남고, 시작 시간은 이미 지났으므로 1분 뒤 배치가 같은 예약을 다시 처리합니다. 이때 사용 시간을 “지금부터 종료 시간까지”로 다시 계산하므로, 늦게 켜져도 예약 종료 시간은 넘기지 않습니다. 다음 배치에서도 실패하면 Slack으로 알림을 발송해 사람이 현장을 확인하게 했습니다.</p>
+
+  <h3>DB 방식 장비의 결과 확인과 원복</h3>
+  <p>제조사 B 구현은 명령 행을 기록한 뒤 업체 DB의 장비 상태를 폴링합니다. 처음 설계는 2초 간격으로 5회, 최대 10초를 기다리는 것이었습니다. 업체 프로그램이 명령을 읽어 가기까지 시간차가 있어서 바로 실패로 판단할 수는 없었고, 10초가 지나도 상태가 바뀌지 않으면 업체 프로그램이나 장비에 문제가 있다고 판단했습니다. 아래는 그 흐름입니다.</p>
+  <p class="code-caption">의사 코드&nbsp;— DB 방식 제조사 구현: 명령 저장 후 상태 폴링과 원복</p>
+  <pre tabindex="0"><code class="language-plaintext"><span class="ln">켜기(장비 목록, 사용 시간)
+</span><span class="ln" style="--i:4">    트랜잭션 시작
+</span><span class="ln" style="--i:8">        장비마다 명령 테이블에 「켜기, 사용 시간, 명령 시각」 행 저장
+</span><span class="ln" style="--i:4">    커밋 (실패하면 롤백하고 실패 반환)
+</span><span class="ln">
+</span><span class="ln" style="--i:4">    제한 시간 안에서 정해진 간격으로 반복
+</span><span class="ln" style="--i:8">        업체 상태 테이블에서 장비 상태 읽기
+</span><span class="ln" style="--i:8">        장비가 켜진 상태면 → 성공 반환
+</span><span class="ln" style="--i:4">    제한 시간 초과 → 실패 반환
+</span><span class="ln">
+</span><span class="ln">호출하는 쪽에서 실패를 받으면
+</span><span class="ln" style="--i:4">    처리되지 않은 명령 기록을 지우고 끄기 명령을 다시 써서
+</span><span class="ln" style="--i:4">    장비를 원래 상태로</span></code></pre>
+  <p>원복 처리를 따로 둔 이유는, 상태가 늦게 바뀌었을 뿐 업체 프로그램이 명령을 나중에 읽어 가는 경우가 있을 수 있어서입니다. 실패로 처리해 놓고 장비가 뒤늦게 켜지면 아무도 사용하지 않는 타석이 가동되거나, 다음 사람과 시간이 겹칩니다. 그래서 실패로 판단한 순간 처리되지 않은 켜기 명령 행을 지우고 끄기 명령 행을 기록해, 장비를 원래 상태로 되돌렸습니다.</p>
+
+  <div class="callout"><span class="label">설계 포인트</span><p>비즈니스 코드는 “켜기&nbsp;· 끄기가 성공했나”만 알고, 제조사별 차이(즉시 응답인지, 폴링해야 하는지, 원복이 필요한지)&#8288;는 구현 안에 둡니다. 실패한 작업은 예약 상태에 남아 다음 배치가 다시 처리하고, 반복 실패만 사람에게 알립니다.</p></div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안<a class="self" href="#이-구조를-선택한-이유와-검토한-대안" aria-label="이 절의 주소"></a></h2>
+  <p>이 작업에서 내린 주요 결정은 4가지였습니다.</p>
+  <ol>
+    <li>제조사 차이를 한 서비스 안의 인터페이스와 팩토리로 분리한 것</li>
+    <li>구현을 선택하는 기준을 단지 설정이 아니라 장비 태그로 둔 것</li>
+    <li>라이브러리의 장비 모델을 서비스 안으로 이동한 것</li>
+    <li>예약 시작을 1분 배치와 예약 상태 기반 재시도로 처리한 것</li>
+  </ol>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;1</span> 제조사 차이를 업체별 서비스가 아니라 한 서비스 안의 인터페이스와 팩토리로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>제조사는 2곳이었고, 제조사 B는 단지 현장에 있는 업체 DB에 직접 기록해야 했습니다. 단지마다 온프레미스 서버가 한&nbsp;대씩 있었습니다.</dd>
+      <dt class="key">선택</dt><dd>단지 서버의 장비 관리 서비스 안에 장비 제어 인터페이스를 두고, 제조사마다 구현 클래스를 작성해 팩토리 한&nbsp;곳에서 선택하게 했습니다.</dd>
+      <dt class="key">근거</dt><dd>제조사 B 연동은 어차피 단지 서버 안에서 실행돼야 해서, 업체마다 서비스를 두면 모든 단지 서버에 배포 단위가 하나씩 늘어납니다. 타석기는 켜기&nbsp;· 끄기가 대부분이라 별도 서비스로 나눌 만큼 크지 않았고, 비즈니스 코드의 제조사 분기는 클래스 단위 분리로도 없앨 수 있었습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>업체마다 별도 서비스</strong>&nbsp;— 단지 서버마다 서비스가 늘고, 두 동작을 위해 메시지 형식과 배포 파이프라인을 새로 구축해야 해서 이 규모에는 부담이 컸음</li>
+        <li><strong>비즈니스 코드 안의 조건 분기</strong>&nbsp;— 예약 시작&nbsp;· 종료&nbsp;· 취소&nbsp;· 키오스크 발권마다 같은 분기가 생기고, 제조사가 늘 때 수정할 곳이 흩어짐</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>한 제조사 구현의 문제(예: 업체 DB 연결 지연)&#8288;가 같은 프로세스 안의 다른 기능에 영향을 줄 수 있습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>인터페이스에 넣는 메서드를 더 줄이려고 합니다. 제조사 A만 사용하는 발권 승인 처리까지 넣어 B 구현에 빈 메서드가 남았고, B에만 필요한 원복 처리는 호출하는 쪽이 B 구현을 직접 호출했습니다. 공통 동작만 인터페이스에 두고, 결과도 “성공&nbsp;· 시간 초과&nbsp;· 연동 오류”처럼 이유를 담아 반환하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;2</span> 구현을 선택하는 기준을 장비마다 붙은 태그로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>출입 장비는 단지마다 제조사가 하나라서 단지 설정값 하나로 구현을 선택했습니다. 타석기는 한 연습장 안에서 제조사가 섞일 수 있었고, 같은 장비가 시간대에 따라 발권용과 예약용을 오가야 했습니다.</dd>
+      <dt class="key">선택</dt><dd>장비 데이터의 태그에 제조사와 용도를 적고, 팩토리와 배치가 그 태그를 읽어 구현과 대상을 정하게 했습니다.</dd>
+      <dt class="key">근거</dt><dd>제조사가 섞인 연습장은 단지 설정 하나로 표현할 수 없습니다. 태그는 장비 데이터에 이미 있는 필드라 저장 구조를 변경하지 않아도 됐고, 관리자 화면에서 태그를 변경하는 것으로 용도 전환도 처리할 수 있었습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>단지 설정값 하나</strong>&nbsp;— 제조사 혼용과 장비별 용도 전환을 표현할 수 없음</li>
+        <li><strong>장비 문서에 제조사&nbsp;· 용도 전용 필드 추가</strong>&nbsp;— 공용 장비 데이터 형식을 변경하는 일이라, 이 데이터를 읽는 다른 서비스와 초기화 도구까지 수정해야 함</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>태그는 문자열이라 잘못 적어도 컴파일 시점에 잡히지 않습니다. 제조사 태그가 없으면 제조사 A가 기본값이라, 오류 없이 다른 제조사 방식으로 명령이 전송될 수 있었습니다.</dd>
+      <dt>다시 선택한다면</dt><dd>제조사 태그가 없으면 기본값으로 넘어가지 않고 오류로 처리하고, 장비 등록 시점에 제조사&nbsp;· 용도 태그가 하나씩 있는지 검증하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;3</span> 사내 라이브러리의 타석기 모델을 서비스 안으로 이동함</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>타석기 모델과 일부 로직이 여러 서비스가 공유하는 라이브러리에 있었습니다. 예약 기능을 추가하려면 상태 형식과 판단 로직을 여러 번 변경해야 했습니다.</dd>
+      <dt class="key">선택</dt><dd>단지 서버 안에 타석기 데이터 인터페이스와 용도별 문서(발권용&nbsp;· 예약용)&#8288;를 두고, 상태 판단과 변경을 문서의 메서드로 이동했습니다.</dd>
+      <dt class="key">근거</dt><dd>예약 상태의 형식은 아직 변경되는 중이었고, 변경할 때마다 라이브러리 버전을 올려 다른 서비스와 맞추는 비용이 컸습니다. 서비스 안에 두면 모델과 배치를 한&nbsp;번에 수정하고 함께 배포할 수 있습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>라이브러리에 예약 필드 추가</strong>&nbsp;— 발권 정보와 예약 정보가 한 구조에 섞이고, 변경마다 라이브러리 새 버전 배포가 필요함</li>
+        <li><strong>라이브러리 모델을 상속해 확장</strong>&nbsp;— 판단 로직이 라이브러리와 서비스 양쪽에 나뉘어, 어느 쪽 동작인지 찾기 어려워짐</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>같은 장비 데이터 문서를 읽는 클라우드 쪽 서비스와 모델 정의가 둘로 분리되어, 문서 형식을 변경하면 양쪽을 사람이 맞춰야 합니다.</dd>
+      <dt>다시 선택한다면</dt><dd>모델 정의는 서비스 안에 두되, 문서 형식(필드 이름과 타입)&#8288;은 명세로 따로 적고 양쪽이 그 명세로 테스트하게 하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <details class="record decision">
+    <summary><span class="rec-label">결정&nbsp;4</span> 예약 시작을 1분 배치와 예약 상태 기반 재시도로</summary>
+    <dl>
+      <dt>상황과 제약</dt><dd>예약 시간은 분 단위였고, 단지 서버는 단지마다 한&nbsp;대라 같은 배치가 동시에 여러 곳에서 실행될 일은 없었습니다. 제조사 B는 결과 확인에 수 초가 걸렸고, 현장 장비나 업체 프로그램이 멈춰 있을 수도 있었습니다.</dd>
+      <dt class="key">선택</dt><dd>Spring 스케줄러로 1분마다 시작&nbsp;· 종료 배치를 실행하고, 성공한 예약만 상태를 변경했습니다. 실패한 예약은 다음 배치가 다시 시도하고, 그래도 실패하면 Slack 알림을 보냅니다.</dd>
+      <dt class="key">근거</dt><dd>재시도 대상을 따로 보관하지 않아도 “아직 시작하지 않았는데 시작 시간이 지난 예약”이라는 조건이 곧 재시도 대상이라, 단지 서버가 재시작돼도 다음 배치가 이어서 처리합니다. 사용 시간은 매번 “지금부터 종료 시간까지”로 다시 계산해서 예약 종료 시간을 넘기지 않습니다.</dd>
+      <dt class="key">검토한 대안</dt><dd><ul>
+        <li><strong>예약 생성 시점에 정확한 시각으로 작업 등록</strong>&nbsp;— 취소&nbsp;· 변경 때마다 등록한 작업을 찾아 삭제해야 하고, 서버가 재시작되면 메모리에 있던 작업이 사라짐</li>
+        <li><strong>지연 메시지로 시작 시각에 이벤트 받기</strong>&nbsp;— 단지와 클라우드 사이 네트워크가 끊기면 시작 이벤트도 늦어짐</li>
+      </ul></dd>
+      <dt>감수한 것</dt><dd>최대 1분 가까이 늦게 켜질 수 있습니다. Spring Boot가 자동 구성하는 스케줄러는 기본적으로 스레드 하나를 사용해서, 시작 배치가 제조사 B의 폴링을 기다리는 동안 종료 배치도 기다립니다.</dd>
+      <dt>다시 선택한다면</dt><dd>스케줄러 스레드를 늘려 두 배치가 서로 막지 않게 하려고 합니다.</dd>
+    </dl>
+  </details>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="배운-점">배운 점<a class="self" href="#배운-점" aria-label="이 절의 주소"></a></h2>
+  <div class="learned">
+    <details><summary>인터페이스에는 모든 구현이 하는 일만 넣어야 합니다.</summary><p>처음에 한 제조사만 사용하는 발권 승인 처리까지 인터페이스에 넣었더니, 다른 제조사 구현에는 비어 있는 메서드가 남았습니다. 반대로 한 제조사에만 필요한 원복 처리는 인터페이스 밖에 있어 호출하는 쪽이 구현을 직접 알게 됐습니다. 두 경우 모두 인터페이스가 제조사별 차이를 감추지 못했습니다.</p></details>
+    <details><summary>같은 문제도 배포 비용과 실행 위치에 따라 분리하는 단위가 달라집니다.</summary><p>업체마다 서비스를 따로 두는 방식도 있었지만, 현장 DB에 기록해야 하고 동작이 2가지뿐인 타석기에는 한 서비스 안의 구현 클래스와 장비 태그가 맞았습니다. 업체 API를 클라우드에서 호출하는지, 현장 DB에 기록해야 하는지, 단지 안에서 제조사가 섞이는지에 따라 선택이 달라집니다.</p></details>
+    <details><summary>응답이 없는 연동은 기다리는 시간과 원복 방법을 함께 정해야 합니다.</summary><p>DB에 명령을 기록하는 장비는 제한 시간이 지나 실패로 판단해도 업체 프로그램이 나중에 명령을 읽어 갈 수 있었습니다. 실패로 판단한 순간 종료 명령으로 상태를 맞추지 않으면 시스템이 기록한 상태와 현장 장비의 실제 상태가 달라집니다.</p></details>
+    <details><summary>재시도 대상은 따로 저장하지 않아도 상태로 표현할 수 있습니다.</summary><p>“아직 시작하지 않았는데 시작 시간이 지난 예약”이라는 조건이 곧 재시도 대상이라, 실패한 예약을 다시 넣는 큐가 없어도 다음 배치가 이어서 처리했습니다. 서버가 재시작돼도 같은 조건으로 다시 찾을 수 있다는 점이 단지 서버처럼 한&nbsp;대로 동작하는 환경에 맞았습니다.</p></details>
+  </div>
+
+  <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+  <h2 id="참고-자료">참고 자료<a class="self" href="#참고-자료" aria-label="이 절의 주소"></a></h2>
+  <ul class="refs">
+    <li><a href="https://docs.spring.io/spring-boot/docs/2.4.13/reference/html/spring-boot-features.html#boot-features-task-execution-scheduling">Spring Boot 2.4 Reference&nbsp;— Task Execution and Scheduling</a>&nbsp;— 자동 구성 스케줄러가 기본으로 스레드 하나를 쓴다는 점</li>
+  </ul>
+
+  <section class="next-read" aria-labelledby="next-read">
+    <p class="to-toc"><a href="#toc-fold">목차로 ↑</a></p>
+    <h2 id="next-read">다음에 읽을 글<a class="self" href="#next-read" aria-label="이 절의 주소"></a></h2>
+    <ul class="post-list">
+      <li><a href="클라우드-온프레미스-메시징-장애-격리.html"><span class="t">클라우드&nbsp;· 단지 서버 통신 구조 개선&nbsp;— 쓰기 요청을 ActiveMQ 메시징으로 모으고 단지 ID별 큐로 장애 격리</span><span class="meta">분산 시스템&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2021.11&nbsp;– 2022.05&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 ActiveMQ, Kotlin, Spring Boot</span></a></li>
+      <li><a href="MCP-서버-직접-구현.html"><span class="t">Spring Boot 안에 MCP 서버 직접 구현&nbsp;— stateless JSON-&#8288;RPC, 키별 도구 목록, OAuth 인가 서버</span><span class="meta">AI 엔지니어링&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2026.09&nbsp;– 2026.11&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Kotlin, Spring Boot</span></a></li>
+      <li><a href="Map-기반-연동-API를-타입-있는-REST-API로.html"><span class="t">Map 기반 연동 API를 타입을 명시한 REST API로&nbsp;— 요청&nbsp;· 응답 객체, 검증, 하위 호환</span><span class="meta">아키텍처&nbsp;<span class="sep" aria-hidden="true">·</span> <span class="visually-hidden">작업 기간 </span>2023.03&nbsp;– 2023.07&nbsp;<span class="sep" aria-hidden="true">·</span> 겹치는&nbsp;태그 Spring Boot</span></a></li>
+    </ul>
+    <p class="more"><a href="index.html?cat=architecture">아키텍처 글 모두 보기</a></p>
+  </section>
+  <nav class="post-pager" aria-label="같은 주제의 이전 글 · 다음 글"><a class="prev" href="Map-기반-연동-API를-타입-있는-REST-API로.html"><span class="dir">← 이전 글</span><strong>Map 기반 연동 API를 타입을 명시한 REST API로</strong></a></nav>
+  <div class="post-nav"><a href="index.html">← 현업 사례</a></div>
+</article>
+<nav class="post-toc" aria-label="이 글에서"><p class="toc-title">이 글에서</p><ol><li><a href="#배경">배경</a></li><li><a href="#핵심-개념">핵심 개념</a></li><li><a href="#내가-한-설계와-구현">내가 한 설계와 구현</a></li><li><a href="#이-구조를-선택한-이유와-검토한-대안">이 구조를 선택한 이유와 검토한 대안</a></li><li><a href="#배운-점">배운 점</a></li><li><a href="#참고-자료">참고 자료</a></li><li><a href="#next-read">다음에 읽을 글</a></li></ol></nav>
+</div>
+
+<footer class="site-footer"><div class="inner">
+  <p class="who"><strong>문준혁</strong><span>백엔드 개발자</span></p>
+  <ul aria-label="꼬리 링크"><li><a href="https://github.com/mjhstar">GitHub</a></li><li><a href="#main">맨 위로</a></li></ul>
+  <p class="fine">글에 나오는 코드는 실제 코드가 아니라 흐름을 설명하는 의사 코드입니다. © 2026</p>
+</div></footer>
+</body>
+</html>
